@@ -36,7 +36,11 @@ define('OWNER_EMAIL', (string)env('OWNER_EMAIL', ''));
 
 // Base URL detection helper
 function get_base_url(): string {
-    $protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? "https://" : "http://";
+    $isHttps = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off')
+        || strtolower($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https'
+        || strtolower($_SERVER['HTTP_X_FORWARDED_SSL'] ?? '') === 'on'
+        || (int)($_SERVER['SERVER_PORT'] ?? 0) === 443;
+    $protocol = $isHttps ? "https://" : "http://";
     $host = $_SERVER['HTTP_HOST'] ?? 'localhost';
     
     // Detect subfolder in web server
