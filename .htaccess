@@ -1,0 +1,20 @@
+# Block direct access to .env and other sensitive root files
+<FilesMatch "^\.env(\.example)?$">
+    Order allow,deny
+    Deny from all
+</FilesMatch>
+
+# Redirect bare root requests to public entry point
+# (Only relevant when Apache serves the project root directly,
+#  e.g. XAMPP dev. On Render/Docker the DocumentRoot IS /public.)
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+
+    # Let existing files and directories through (assets, etc.)
+    RewriteCond %{REQUEST_FILENAME} !-f
+    RewriteCond %{REQUEST_FILENAME} !-d
+
+    # Route everything else through /public/index.php
+    RewriteRule ^$ public/index.php [L]
+    RewriteRule ^(?!public/)(.*)$ public/$1 [L]
+</IfModule>
