@@ -220,6 +220,14 @@ body {
     font-weight: 600;
     font-size: 0.75rem;
     flex-shrink: 0;
+    overflow: hidden;
+}
+
+.user-avatar-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
 }
 
 .user-details {
@@ -1274,4 +1282,210 @@ body {
 
 .login-help-row {
     margin-top: 0.15rem;
+}
+
+/* ==========================================================================
+   Account Settings, Sales History, Sales Reports & Print Styles
+   ========================================================================== */
+.input-readonly {
+    background-color: var(--bg-subtle);
+    color: var(--text-secondary);
+    cursor: not-allowed;
+}
+
+.form-hint {
+    font-size: 0.75rem;
+    color: var(--text-muted);
+    margin-top: 0.3rem;
+}
+
+.settings-checkbox-group {
+    padding-top: 0.35rem;
+}
+
+.checkbox-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.875rem;
+    font-weight: 500;
+    color: var(--text-primary);
+    cursor: pointer;
+}
+
+.settings-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin-top: 0.25rem;
+}
+
+.settings-avatar-row {
+    display: flex;
+    align-items: center;
+    gap: 1rem;
+    flex-wrap: wrap;
+}
+
+.settings-avatar-slot {
+    width: 64px;
+    height: 64px;
+    border-radius: var(--radius);
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.settings-avatar-preview {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+
+.settings-avatar-initial {
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.settings-avatar-controls {
+    flex: 1;
+    min-width: 200px;
+}
+
+.input-file {
+    padding: 0.35rem 0.5rem;
+    font-size: 0.8rem;
+}
+
+.settings-remove-avatar {
+    margin-top: 0.45rem;
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+}
+
+.is-hidden {
+    display: none;
+}
+
+.sales-filter-bar {
+    padding: 0.9rem 1rem;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem;
+    align-items: flex-end;
+}
+
+.sales-filter-group {
+    min-width: 150px;
+}
+
+.sales-filter-search {
+    flex: 1;
+    min-width: 220px;
+}
+
+.sales-filter-actions {
+    display: flex;
+    gap: 0.4rem;
+}
+
+.modal-content-receipt {
+    max-width: 480px;
+}
+
+.receipt-items-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.75rem;
+    margin: 0.25rem 0;
+}
+
+.receipt-items-table th,
+.receipt-items-table td {
+    padding: 0.25rem 0.2rem;
+    vertical-align: top;
+    text-align: left;
+}
+
+.receipt-items-table th {
+    border-bottom: 1px dashed var(--border-color);
+    color: var(--text-secondary);
+    font-weight: 600;
+}
+
+.receipt-items-table .text-right,
+.text-right {
+    text-align: right;
+}
+
+.chart-container {
+    position: relative;
+    width: 100%;
+    height: 320px;
+}
+
+@media print {
+    body {
+        background: #ffffff;
+    }
+
+    .sidebar,
+    .footer,
+    .page-header,
+    .card,
+    .pos-layout,
+    .alert-box,
+    .stats-grid,
+    .grid-2-col,
+    .risk-banner,
+    .modal-header,
+    .modal-footer {
+        display: none !important;
+    }
+
+    .app-shell,
+    .main-content-area,
+    .main-wrapper {
+        display: block;
+        padding: 0;
+        margin: 0;
+        min-height: auto;
+    }
+
+    .modal-overlay {
+        position: static;
+        background: transparent;
+        opacity: 1;
+        visibility: visible;
+        display: none;
+    }
+
+    .modal-overlay.active {
+        display: block;
+    }
+
+    .modal-content {
+        border: none;
+        width: 100%;
+        max-width: 100%;
+        margin: 0;
+    }
+
+    .modal-body {
+        padding: 0;
+        max-height: none;
+        overflow: visible;
+    }
+
+    .receipt-paper {
+        border: none;
+        margin: 0 auto;
+        max-width: 360px;
+        padding: 0;
+    }
 }

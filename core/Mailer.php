@@ -20,7 +20,7 @@ class Mailer
 
         $toEmail = trim($toEmail);
         if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
-            return ['success' => false, 'message' => 'Invalid or missing OWNER_EMAIL in .env.'];
+            return ['success' => false, 'message' => 'Invalid or missing recipient email address (set in Account Settings or .env).'];
         }
 
         $smtpHost = trim(SMTP_HOST);

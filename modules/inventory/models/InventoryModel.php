@@ -297,4 +297,28 @@ class InventoryModel extends Model
             $ids
         );
     }
+
+    /**
+     * Get recipient emails from users who opted in to expiration alert emails.
+     */
+    public function getExpiryAlertRecipients(): array
+    {
+        $rows = $this->fetchAll("
+            SELECT DISTINCT TRIM(email) AS email
+            FROM users
+            WHERE receive_expiry_alerts = 1
+              AND email IS NOT NULL
+              AND TRIM(email) != ''
+        ");
+
+        $emails = [];
+        foreach ($rows as $row) {
+            $email = trim((string)($row['email'] ?? ''));
+            if ($email !== '' && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                $emails[] = $email;
+            }
+        }
+
+        return array_values(array_unique($emails));
+    }
 }

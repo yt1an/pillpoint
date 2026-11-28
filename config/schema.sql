@@ -10,7 +10,10 @@ CREATE TABLE IF NOT EXISTS users (
     username VARCHAR(50) NOT NULL UNIQUE,
     password_hash VARCHAR(255) NOT NULL,
     full_name VARCHAR(100) NOT NULL,
-    role ENUM('admin', 'pharmacist', 'cashier') NOT NULL DEFAULT 'pharmacist',
+    email VARCHAR(150) NULL DEFAULT NULL,
+    profile_picture VARCHAR(255) NULL DEFAULT NULL,
+    role ENUM('owner', 'admin', 'pharmacist', 'cashier') NOT NULL DEFAULT 'pharmacist',
+    receive_expiry_alerts TINYINT(1) NOT NULL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB;
 
@@ -108,10 +111,10 @@ TRUNCATE TABLE audit_logs;
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- Users (passwords are 'admin123', 'pharm123', 'cash123')
-INSERT INTO users (username, password_hash, full_name, role) VALUES
-('admin', '$2y$10$./S0rkpGnC5dBJKUcuz1.emSvOX3jP0de5G07JBpcgEi15LWt6tXy', 'Chief Pharmacist Admin', 'admin'),
-('pharmacist', '$2y$10$CgavCyR1w1hVcHh0bEKeo.MNc/EwzmF6Nfb0bcf/7BOMVyD82YLrq', 'Sarah Jenkins, RPh', 'pharmacist'),
-('cashier', '$2y$10$Swn7LNnn93qaQkLX3vXYS.0CPsUo5llf7vv4DSe2h5z3ws62ShEu6', 'John Doe', 'cashier');
+INSERT INTO users (username, password_hash, full_name, email, role, receive_expiry_alerts) VALUES
+('admin', '$2y$10$./S0rkpGnC5dBJKUcuz1.emSvOX3jP0de5G07JBpcgEi15LWt6tXy', 'Chief Pharmacist Admin', NULL, 'admin', 1),
+('pharmacist', '$2y$10$CgavCyR1w1hVcHh0bEKeo.MNc/EwzmF6Nfb0bcf/7BOMVyD82YLrq', 'Sarah Jenkins, RPh', NULL, 'pharmacist', 0),
+('cashier', '$2y$10$Swn7LNnn93qaQkLX3vXYS.0CPsUo5llf7vv4DSe2h5z3ws62ShEu6', 'John Doe', NULL, 'cashier', 0);
 
 -- Products
 INSERT INTO products (sku, name, generic_name, category, dosage_form, unit_price, reorder_level) VALUES
@@ -142,14 +145,14 @@ INSERT INTO batches (product_id, batch_number, quantity, initial_quantity, cost_
 (8, 'IBU-2026-F1', 130, 150, 6.00, 9.50, DATE_SUB(CURRENT_DATE, INTERVAL 100 DAY), DATE_ADD(CURRENT_DATE, INTERVAL 65 DAY), 'active');
 
 -- Seed Sales History over past 30 days to generate historical sales velocity
-INSERT INTO sales (invoice_number, user_id, total_amount, amount_paid, change_due, payment_method, customer_name, created_at) VALUES
-('INV-2026-0001', 3, 140.00, 150.00, 10.00, 'cash', 'Maria Santos', DATE_SUB(CURRENT_DATE, INTERVAL 25 DAY)),
-('INV-2026-0002', 2, 210.00, 210.00, 0.00, 'card', 'Carlos Mendoza', DATE_SUB(CURRENT_DATE, INTERVAL 20 DAY)),
-('INV-2026-0003', 3, 70.00, 100.00, 30.00, 'cash', 'Elena Cruz', DATE_SUB(CURRENT_DATE, INTERVAL 15 DAY)),
-('INV-2026-0004', 3, 350.00, 350.00, 0.00, 'qr', 'Roberto Gomez', DATE_SUB(CURRENT_DATE, INTERVAL 10 DAY)),
-('INV-2026-0005', 2, 85.00, 100.00, 15.00, 'cash', 'Anita Flores', DATE_SUB(CURRENT_DATE, INTERVAL 5 DAY)),
-('INV-2026-0006', 3, 175.00, 200.00, 25.00, 'cash', 'David Kim', DATE_SUB(CURRENT_DATE, INTERVAL 2 DAY)),
-('INV-2026-0007', 3, 90.00, 100.00, 10.00, 'cash', 'Patricia Reyes', CURRENT_DATE);
+INSERT INTO sales (invoice_number, user_id, subtotal, total_amount, amount_paid, change_due, payment_method, customer_name, created_at) VALUES
+('INV-2026-0001', 3, 140.00, 140.00, 150.00, 10.00, 'cash', 'Maria Santos', DATE_SUB(CURRENT_DATE, INTERVAL 25 DAY)),
+('INV-2026-0002', 2, 210.00, 210.00, 210.00, 0.00, 'card', 'Carlos Mendoza', DATE_SUB(CURRENT_DATE, INTERVAL 20 DAY)),
+('INV-2026-0003', 3, 70.00, 70.00, 100.00, 30.00, 'cash', 'Elena Cruz', DATE_SUB(CURRENT_DATE, INTERVAL 15 DAY)),
+('INV-2026-0004', 3, 350.00, 350.00, 350.00, 0.00, 'qr', 'Roberto Gomez', DATE_SUB(CURRENT_DATE, INTERVAL 10 DAY)),
+('INV-2026-0005', 2, 85.00, 85.00, 100.00, 15.00, 'cash', 'Anita Flores', DATE_SUB(CURRENT_DATE, INTERVAL 5 DAY)),
+('INV-2026-0006', 3, 175.00, 175.00, 200.00, 25.00, 'cash', 'David Kim', DATE_SUB(CURRENT_DATE, INTERVAL 2 DAY)),
+('INV-2026-0007', 3, 90.00, 90.00, 100.00, 10.00, 'cash', 'Patricia Reyes', CURRENT_DATE);
 
 -- Sale items linked to batches
 INSERT INTO sale_items (sale_id, batch_id, product_id, quantity, unit_price, subtotal) VALUES

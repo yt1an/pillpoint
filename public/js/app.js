@@ -575,3 +575,219 @@ async function triggerAiRiskAnalysis() {
         if (spinnerEl) spinnerEl.classList.add('spinner-text-hidden');
     }
 }
+
+// =============================================================================
+// 5. Sales History Receipt Modal
+// =============================================================================
+async function viewSaleReceipt(saleId) {
+    try {
+        const response = await fetch(`${APP_BASE_URL}/index.php?r=sales/receipt&id=${encodeURIComponent(saleId)}`, {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        const res = await response.json();
+
+        if (res.success && res.receipt) {
+            displaySaleHistoryReceipt(res.receipt);
+        } else {
+            alert(res.message || 'Could not load receipt details.');
+        }
+    } catch (err) {
+        alert('Error loading receipt: ' + err.message);
+    }
+}
+
+function displaySaleHistoryReceipt(receipt) {
+    const invoiceEl = document.getElementById('sale-receipt-invoice');
+    const dateEl = document.getElementById('sale-receipt-date');
+    const cashierEl = document.getElementById('sale-receipt-cashier');
+    const customerEl = document.getElementById('sale-receipt-customer');
+    const discountStatusEl = document.getElementById('sale-receipt-discount-status');
+
+    if (invoiceEl) invoiceEl.textContent = `RECEIPT: ${receipt.invoice_number}`;
+    if (dateEl) dateEl.textContent = receipt.date_time;
+    if (cashierEl) cashierEl.textContent = receipt.cashier_name || 'System';
+    if (customerEl) customerEl.textContent = receipt.customer_name || 'Walk-in Customer';
+
+    const hasDiscount = Boolean(receipt.has_discount) || receipt.discount_type === 'senior_pwd';
+    if (discountStatusEl) {
+        discountStatusEl.textContent = hasDiscount ? 'Senior / PWD (20% + VAT Exempt)' : 'Regular';
+    }
+
+    const vatRowEl = document.getElementById('sale-receipt-vat-row');
+    const discRowEl = document.getElementById('sale-receipt-disc-row');
+    if (vatRowEl && discRowEl) {
+        if (hasDiscount) {
+            vatRowEl.classList.remove('receipt-discount-hidden');
+            discRowEl.classList.remove('receipt-discount-hidden');
+        } else {
+            vatRowEl.classList.add('receipt-discount-hidden');
+            discRowEl.classList.add('receipt-discount-hidden');
+        }
+    }
+
+    const itemsBody = document.getElementById('sale-receipt-items-body');
+    if (itemsBody) {
+        itemsBody.innerHTML = '';
+        (receipt.items || []).forEach(item => {
+            const tr = document.createElement('tr');
+
+            const tdName = document.createElement('td');
+            tdName.textContent = item.product_name;
+
+            const tdBatch = document.createElement('td');
+            tdBatch.textContent = item.batch_number;
+
+            const tdQty = document.createElement('td');
+            tdQty.className = 'text-right';
+            tdQty.textContent = String(item.quantity);
+
+            const tdPrice = document.createElement('td');
+            tdPrice.className = 'text-right';
+            tdPrice.textContent = `₱${Number(item.unit_price).toFixed(2)}`;
+
+            const tdTotal = document.createElement('td');
+            tdTotal.className = 'text-right';
+            tdTotal.textContent = `₱${Number(item.subtotal).toFixed(2)}`;
+
+            tr.appendChild(tdName);
+            tr.appendChild(tdBatch);
+            tr.appendChild(tdQty);
+            tr.appendChild(tdPrice);
+            tr.appendChild(tdTotal);
+            itemsBody.appendChild(tr);
+        });
+    }
+
+    const subtotalVal = Number(receipt.subtotal || receipt.total_amount || 0);
+    const lessVatVal = Number(receipt.less_vat || 0);
+    const discVal = Number(receipt.discount_amount || 0);
+    const totalVal = Number(receipt.total_amount || 0);
+    const paidVal = Number(receipt.amount_paid || 0);
+    const changeVal = Number(receipt.change_due || 0);
+    const methodLabel = String(receipt.payment_method || 'cash').toUpperCase();
+
+    const rSub = document.getElementById('sale-receipt-subtotal');
+    const rVat = document.getElementById('sale-receipt-less-vat');
+    const rDisc = document.getElementById('sale-receipt-less-discount');
+    const rTot = document.getElementById('sale-receipt-total');
+    const rPaid = document.getElementById('sale-receipt-paid');
+    const rChange = document.getElementById('sale-receipt-change');
+
+    if (rSub) rSub.textContent = `₱${subtotalVal.toFixed(2)}`;
+    if (rVat) rVat.textContent = `-₱${lessVatVal.toFixed(2)}`;
+    if (rDisc) rDisc.textContent = `-₱${discVal.toFixed(2)}`;
+    if (rTot) rTot.textContent = `₱${totalVal.toFixed(2)}`;
+    if (rPaid) rPaid.textContent = `₱${paidVal.toFixed(2)} (${methodLabel})`;
+    if (rChange) rChange.textContent = `₱${changeVal.toFixed(2)}`;
+
+    openModal('modal-sale-receipt');
+}
+
+// =============================================================================
+// 6. Sales Reports Chart Initialization (Chart.js)
+// =============================================================================
+function initSalesReportChart() {
+    const canvas = document.getElementById('sales-report-chart');
+    const dataEl = document.getElementById('sales-report-chart-data');
+    if (!canvas || !dataEl || typeof Chart === 'undefined') {
+        return;
+    }
+
+    let chartData;
+    try {
+        chartData = JSON.parse(dataEl.textContent || '{}');
+    } catch (err) {
+        return;
+    }
+
+    const labels = Array.isArray(chartData.labels) ? chartData.labels : [];
+    const revenues = Array.isArray(chartData.revenues) ? chartData.revenues : [];
+    const transactions = Array.isArray(chartData.transactions) ? chartData.transactions : [];
+    const seriesLabel = chartData.seriesLabel || 'Revenue (₱)';
+
+    new Chart(canvas, {
+        type: 'bar',
+        data: {
+            labels: labels,
+            datasets: [{
+                label: seriesLabel,
+                data: revenues,
+                backgroundColor: '#1f2937',
+                borderColor: '#1f2937',
+                borderWidth: 1,
+                borderRadius: 3,
+                maxBarThickness: 36
+            }]
+        },
+        options: {
+            responsive: true,
+            maintainAspectRatio: false,
+            plugins: {
+                legend: {
+                    display: false
+                },
+                tooltip: {
+                    callbacks: {
+                        label: function (ctx) {
+                            const val = Number(ctx.parsed.y || 0).toFixed(2);
+                            const txCount = transactions[ctx.dataIndex] ?? 0;
+                            return `Revenue: ₱${val} (${txCount} txn)`;
+                        }
+                    }
+                }
+            },
+            scales: {
+                x: {
+                    grid: {
+                        display: false
+                    },
+                    ticks: {
+                        color: '#5c6370',
+                        font: { size: 11 }
+                    }
+                },
+                y: {
+                    beginAtZero: true,
+                    grid: {
+                        color: '#e9ecef'
+                    },
+                    ticks: {
+                        color: '#5c6370',
+                        font: { size: 11 },
+                        callback: function (value) {
+                            return '₱' + Number(value).toLocaleString();
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+document.addEventListener('DOMContentLoaded', initSalesReportChart);
+
+// =============================================================================
+// 7. Account Settings Profile Picture Preview
+// =============================================================================
+function previewSettingsAvatar(input) {
+    const imgEl = document.getElementById('settings-avatar-img');
+    const initialEl = document.getElementById('settings-avatar-initial');
+    const removeCheckbox = document.getElementById('settings-remove-avatar');
+    if (!input || !input.files || !input.files[0] || !imgEl) {
+        return;
+    }
+
+    const file = input.files[0];
+    const reader = new FileReader();
+    reader.onload = function (e) {
+        imgEl.src = e.target.result;
+        imgEl.classList.remove('is-hidden');
+        if (initialEl) {
+            initialEl.classList.add('is-hidden');
+        }
+        if (removeCheckbox) {
+            removeCheckbox.checked = false;
+        }
+    };
+    reader.readAsDataURL(file);
+}

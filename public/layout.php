@@ -30,17 +30,32 @@
                 <a href="<?= BASE_URL ?>/index.php?r=pos" class="sidebar-link <?= ($activeNav ?? '') === 'pos' ? 'active' : '' ?>">
                     Point of Sale
                 </a>
+                <a href="<?= BASE_URL ?>/index.php?r=sales" class="sidebar-link <?= ($activeNav ?? '') === 'sales' ? 'active' : '' ?>">
+                    Sales History
+                </a>
+                <a href="<?= BASE_URL ?>/index.php?r=reports" class="sidebar-link <?= ($activeNav ?? '') === 'reports' ? 'active' : '' ?>">
+                    Sales Reports
+                </a>
                 <a href="<?= BASE_URL ?>/index.php?r=inventory" class="sidebar-link <?= ($activeNav ?? '') === 'inventory' ? 'active' : '' ?>">
                     Inventory
                 </a>
                 <a href="<?= BASE_URL ?>/index.php?r=inventory/risk" class="sidebar-link <?= ($activeNav ?? '') === 'risk' ? 'active' : '' ?>">
                     Expiry Check
                 </a>
+                <a href="<?= BASE_URL ?>/index.php?r=settings" class="sidebar-link <?= ($activeNav ?? '') === 'settings' ? 'active' : '' ?>">
+                    Account Settings
+                </a>
             </nav>
 
             <div class="sidebar-footer">
                 <div class="sidebar-user">
-                    <div class="user-avatar"><?= strtoupper(substr($currentUser['username'] ?? 'U', 0, 1)) ?></div>
+                    <div class="user-avatar">
+                        <?php if (!empty($currentUser['profile_picture'])): ?>
+                            <img src="<?= BASE_URL ?>/<?= htmlspecialchars($currentUser['profile_picture']) ?>" alt="Profile Picture" class="user-avatar-img">
+                        <?php else: ?>
+                            <?= strtoupper(substr($currentUser['username'] ?? 'U', 0, 1)) ?>
+                        <?php endif; ?>
+                    </div>
                     <div class="user-details">
                         <div class="user-name"><?= htmlspecialchars($currentUser['full_name'] ?? 'Staff') ?></div>
                         <div class="user-role"><?= htmlspecialchars($currentUser['role'] ?? 'Staff') ?></div>
@@ -64,6 +79,9 @@
     <script>
         const APP_BASE_URL = "<?= BASE_URL ?>";
     </script>
+    <?php if (!empty($loadChartJs)): ?>
+        <script src="https://cdn.jsdelivr.net/npm/chart.js@latest/dist/chart.umd.min.js"></script>
+    <?php endif; ?>
     <script src="<?= BASE_URL ?>/js/app.js"></script>
 </body>
 </html>

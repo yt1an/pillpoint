@@ -43,7 +43,7 @@ class Auth
     {
         self::init();
         $db = get_db_connection();
-        $stmt = $db->prepare("SELECT id, username, password_hash, full_name, role FROM users WHERE username = :u LIMIT 1");
+        $stmt = $db->prepare("SELECT id, username, password_hash, full_name, email, profile_picture, role, receive_expiry_alerts FROM users WHERE username = :u LIMIT 1");
         $stmt->execute([':u' => $username]);
         $user = $stmt->fetch();
 
@@ -52,15 +52,29 @@ class Auth
                 session_regenerate_id(true);
             }
             $_SESSION['user'] = [
-                'id' => (int)$user['id'],
-                'username' => $user['username'],
-                'full_name' => $user['full_name'],
-                'role' => $user['role']
+                'id'                    => (int)$user['id'],
+                'username'              => $user['username'],
+                'full_name'             => $user['full_name'],
+                'email'                 => $user['email'] ?? '',
+                'profile_picture'       => $user['profile_picture'] ?? '',
+                'role'                  => $user['role'],
+                'receive_expiry_alerts' => (int)($user['receive_expiry_alerts'] ?? 0)
             ];
             return true;
         }
 
         return false;
+    }
+
+    public static function updateSessionUser(array $fields): void
+    {
+        self::init();
+        if (!isset($_SESSION['user']) || !is_array($_SESSION['user'])) {
+            return;
+        }
+        foreach ($fields as $key => $value) {
+            $_SESSION['user'][$key] = $value;
+        }
     }
 
     public static function logout(): void

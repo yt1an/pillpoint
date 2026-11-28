@@ -19,3 +19,7 @@ desktop.ini
 *.log
 logs/
 tmp/
+
+# Uploaded user profile pictures
+public/uploads/avatars/*
+!public/uploads/avatars/.gitkeep
