@@ -1372,6 +1372,158 @@ body {
     display: none;
 }
 
+/* ==========================================================================
+   POS Search, Editable Qty, Alternative Finder, Insights & Exchange Modal
+   ========================================================================== */
+.product-card-out {
+    cursor: default;
+    opacity: 0.88;
+}
+
+.product-card-actions {
+    display: flex;
+    gap: 0.35rem;
+    align-items: center;
+}
+
+.pos-no-match-box {
+    margin-bottom: 1rem;
+}
+
+.pos-no-match-body {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.cart-item-qty-input {
+    width: 52px;
+    padding: 0.25rem 0.35rem;
+    text-align: center;
+    font-size: 0.825rem;
+    font-weight: 600;
+}
+
+.pos-qty-notice {
+    display: none;
+    margin: 0 0.85rem 0.5rem 0.85rem;
+    padding: 0.4rem 0.6rem;
+    font-size: 0.775rem;
+    color: var(--status-warning-text);
+    background-color: var(--status-warning-bg);
+    border: 1px solid var(--status-warning-border);
+    border-radius: var(--radius);
+}
+
+.pos-qty-notice.is-visible {
+    display: block;
+}
+
+.alt-item-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    background-color: var(--bg-subtle);
+    margin-bottom: 0.6rem;
+}
+
+.alt-item-card:last-child {
+    margin-bottom: 0;
+}
+
+.alt-item-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.alt-guardrail-banner {
+    margin-bottom: 0.85rem;
+}
+
+.alt-item-badge-row {
+    margin-bottom: 0.25rem;
+}
+
+.insights-list {
+    padding-left: 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    color: var(--text-primary);
+    font-size: 0.875rem;
+}
+
+.modal-content-wide {
+    max-width: 680px;
+}
+
+.exchange-step {
+    margin-bottom: 1.15rem;
+}
+
+.exchange-step:last-child {
+    margin-bottom: 0;
+}
+
+.exchange-step-title {
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--text-primary);
+    margin-bottom: 0.5rem;
+    padding-bottom: 0.3rem;
+    border-bottom: 1px solid var(--border-light);
+}
+
+.exchange-catalog-list {
+    max-height: 150px;
+    overflow-y: auto;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 0.35rem 0.5rem;
+    background-color: var(--bg-page);
+    margin-bottom: 0.65rem;
+}
+
+.exchange-catalog-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.35rem 0.25rem;
+    border-bottom: 1px solid var(--border-light);
+}
+
+.exchange-catalog-row:last-child {
+    border-bottom: none;
+}
+
+.exchange-selected-header {
+    font-size: 0.785rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    margin-bottom: 0.35rem;
+}
+
+.exchange-selected-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.exchange-summary-box {
+    background-color: var(--bg-subtle);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius);
+    padding: 0.75rem 0.9rem;
+    margin-bottom: 0.75rem;
+}
+
 .sales-filter-bar {
     padding: 0.9rem 1rem;
     display: flex;

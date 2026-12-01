@@ -30,7 +30,7 @@ class DashboardModel extends Model
             WHERE status != 'depleted'
         ") ?? ['expired_batches' => 0, 'expiring_soon_30d' => 0, 'expiring_in_90d' => 0];
 
-        // 3. Today's Sales
+        // 3. Today's Sales (net of exchanges)
         $todaySales = $this->fetchOne("
             SELECT 
                 COALESCE(SUM(total_amount), 0) AS today_revenue,
@@ -38,6 +38,13 @@ class DashboardModel extends Model
             FROM sales 
             WHERE DATE(created_at) = CURRENT_DATE
         ") ?? ['today_revenue' => 0, 'today_orders' => 0];
+
+        $todayExchange = $this->fetchOne("
+            SELECT COALESCE(SUM(net_difference), 0) AS exchange_diff
+            FROM sale_exchanges
+            WHERE DATE(created_at) = CURRENT_DATE
+        ") ?? ['exchange_diff' => 0];
+        $todaySales['today_revenue'] = round((float)$todaySales['today_revenue'] + (float)$todayExchange['exchange_diff'], 2);
 
         // 4. Products needing reorder
         $lowStock = $this->fetchOne("

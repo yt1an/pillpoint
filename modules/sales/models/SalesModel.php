@@ -55,7 +55,8 @@ class SalesModel extends Model
                 s.customer_name,
                 s.created_at,
                 COALESCE(u.full_name, 'System') AS cashier_name,
-                COALESCE(u.username, 'system') AS cashier_username
+                COALESCE(u.username, 'system') AS cashier_username,
+                (SELECT COUNT(*) FROM sale_exchanges se WHERE se.original_sale_id = s.id) AS exchange_count
             FROM sales s
             LEFT JOIN users u ON s.user_id = u.id
             WHERE {$whereClause}
@@ -84,7 +85,8 @@ class SalesModel extends Model
                 s.customer_name,
                 s.created_at,
                 COALESCE(u.full_name, 'System') AS cashier_name,
-                COALESCE(u.username, 'system') AS cashier_username
+                COALESCE(u.username, 'system') AS cashier_username,
+                (SELECT COUNT(*) FROM sale_exchanges se WHERE se.original_sale_id = s.id) AS exchange_count
             FROM sales s
             LEFT JOIN users u ON s.user_id = u.id
             WHERE s.id = :id
@@ -97,12 +99,24 @@ class SalesModel extends Model
 
         $items = $this->fetchAll("
             SELECT
+                si.id AS sale_item_id,
+                si.batch_id,
+                si.product_id,
                 si.quantity,
                 si.unit_price,
                 si.subtotal,
                 p.name AS product_name,
                 p.dosage_form,
-                b.batch_number
+                b.batch_number,
+                COALESCE((
+                    SELECT SUM(sei.quantity)
+                    FROM sale_exchange_items sei
+                    JOIN sale_exchanges se ON sei.exchange_id = se.id
+                    WHERE se.original_sale_id = si.sale_id
+                      AND sei.direction = 'returned'
+                      AND sei.batch_id = si.batch_id
+                      AND sei.product_id = si.product_id
+                ), 0) AS already_returned_qty
             FROM sale_items si
             JOIN products p ON si.product_id = p.id
             JOIN batches b ON si.batch_id = b.id
@@ -124,13 +138,20 @@ class SalesModel extends Model
             : 0.0;
 
         $formattedItems = array_map(static function (array $item): array {
+            $qty = (int)$item['quantity'];
+            $returnedQty = (int)($item['already_returned_qty'] ?? 0);
             return [
-                'product_name' => $item['product_name'],
-                'dosage_form'  => $item['dosage_form'],
-                'batch_number' => $item['batch_number'],
-                'quantity'     => (int)$item['quantity'],
-                'unit_price'   => (float)$item['unit_price'],
-                'subtotal'     => (float)$item['subtotal']
+                'sale_item_id'         => (int)($item['sale_item_id'] ?? 0),
+                'batch_id'             => (int)($item['batch_id'] ?? 0),
+                'product_id'           => (int)($item['product_id'] ?? 0),
+                'product_name'         => $item['product_name'],
+                'dosage_form'          => $item['dosage_form'],
+                'batch_number'         => $item['batch_number'],
+                'quantity'             => $qty,
+                'already_returned_qty' => $returnedQty,
+                'returnable_qty'       => max(0, $qty - $returnedQty),
+                'unit_price'           => (float)$item['unit_price'],
+                'subtotal'             => (float)$item['subtotal']
             ];
         }, $items);
 
@@ -153,5 +174,255 @@ class SalesModel extends Model
             'payment_method'    => $sale['payment_method'],
             'items'             => $formattedItems
         ];
+    }
+
+    /**
+     * Get in-stock FEFO batches for replacement selection
+     */
+    public function getInStockReplacementBatches(): array
+    {
+        return $this->fetchAll("
+            SELECT
+                b.id AS batch_id,
+                b.batch_number,
+                b.quantity AS available_qty,
+                b.selling_price,
+                b.expiry_date,
+                p.id AS product_id,
+                p.name AS product_name,
+                p.generic_name,
+                p.category,
+                p.dosage_form
+            FROM batches b
+            JOIN products p ON b.product_id = p.id
+            WHERE b.status = 'active'
+              AND b.quantity > 0
+              AND b.expiry_date >= CURRENT_DATE
+            ORDER BY b.expiry_date ASC, p.name ASC
+        ");
+    }
+
+    /**
+     * Process an atomic item return and/or exchange transaction
+     */
+    public function processExchange(
+        int $saleId,
+        array $returnedItems,
+        array $replacementItems,
+        float $amountPaid,
+        string $paymentMethod,
+        ?int $userId,
+        string $notes = ''
+    ): array {
+        if ($saleId <= 0) {
+            throw new InvalidArgumentException('Invalid original sale ID.');
+        }
+
+        $saleReceipt = $this->getSaleReceipt($saleId);
+        if (!$saleReceipt) {
+            throw new RuntimeException('Original sale record not found.');
+        }
+
+        // Index original sale items by sale_item_id
+        $origById = [];
+        foreach ($saleReceipt['items'] as $origItem) {
+            $origById[(int)$origItem['sale_item_id']] = $origItem;
+        }
+
+        $cleanReturns = [];
+        $returnedTotal = 0.0;
+        $restockedCount = 0;
+        $damagedCount = 0;
+
+        foreach ($returnedItems as $ret) {
+            $saleItemId = (int)($ret['sale_item_id'] ?? 0);
+            $qty = (int)($ret['quantity'] ?? 0);
+            $condition = (($ret['condition'] ?? 'restockable') === 'damaged') ? 'damaged' : 'restockable';
+
+            if ($qty <= 0) {
+                continue;
+            }
+            if (!isset($origById[$saleItemId])) {
+                throw new InvalidArgumentException('Returned item does not belong to this receipt.');
+            }
+            $orig = $origById[$saleItemId];
+            if ($qty > (int)$orig['returnable_qty']) {
+                throw new InvalidArgumentException("Cannot return {$qty} of {$orig['product_name']}. Returnable quantity: {$orig['returnable_qty']}.");
+            }
+
+            $lineTotal = round((float)$orig['unit_price'] * $qty, 2);
+            $returnedTotal += $lineTotal;
+
+            if ($condition === 'restockable') {
+                $restockedCount += $qty;
+            } else {
+                $damagedCount += $qty;
+            }
+
+            $cleanReturns[] = [
+                'batch_id'       => (int)$orig['batch_id'],
+                'product_id'     => (int)$orig['product_id'],
+                'product_name'   => $orig['product_name'],
+                'quantity'       => $qty,
+                'unit_price'     => (float)$orig['unit_price'],
+                'subtotal'       => $lineTotal,
+                'item_condition' => $condition
+            ];
+        }
+
+        if (empty($cleanReturns)) {
+            throw new InvalidArgumentException('Select at least one item and quantity to return.');
+        }
+
+        $returnedTotal = round($returnedTotal, 2);
+
+        $this->beginTransaction();
+
+        try {
+            // 1. Restock sealed/restockable returned batches
+            foreach ($cleanReturns as $ret) {
+                if ($ret['item_condition'] === 'restockable') {
+                    $this->execute("
+                        UPDATE batches
+                        SET quantity = quantity + :qty,
+                            status = CASE WHEN expiry_date >= CURRENT_DATE THEN 'active' ELSE status END
+                        WHERE id = :bid
+                    ", [
+                        ':qty' => $ret['quantity'],
+                        ':bid' => $ret['batch_id']
+                    ]);
+                }
+            }
+
+            // 2. Validate and deduct replacement batches
+            $cleanReplacements = [];
+            $replacementTotal = 0.0;
+
+            foreach ($replacementItems as $rep) {
+                $batchId = (int)($rep['batch_id'] ?? 0);
+                $qty = (int)($rep['quantity'] ?? 0);
+                if ($batchId <= 0 || $qty <= 0) {
+                    continue;
+                }
+
+                $batch = $this->fetchOne("
+                    SELECT b.id, b.product_id, b.batch_number, b.quantity, b.selling_price, p.name AS product_name
+                    FROM batches b
+                    JOIN products p ON b.product_id = p.id
+                    WHERE b.id = :bid AND b.status = 'active' AND b.expiry_date >= CURRENT_DATE
+                    LIMIT 1
+                ", [':bid' => $batchId]);
+
+                if (!$batch) {
+                    throw new RuntimeException("Replacement batch #{$batchId} is no longer available.");
+                }
+                if ((int)$batch['quantity'] < $qty) {
+                    throw new RuntimeException("Insufficient stock for replacement {$batch['product_name']} (Batch {$batch['batch_number']}). Available: {$batch['quantity']}.");
+                }
+
+                $unitPrice = (float)$batch['selling_price'];
+                $lineTotal = round($unitPrice * $qty, 2);
+                $replacementTotal += $lineTotal;
+                $newStock = (int)$batch['quantity'] - $qty;
+
+                $this->execute("
+                    UPDATE batches
+                    SET quantity = :new_qty,
+                        status = :status
+                    WHERE id = :bid
+                ", [
+                    ':new_qty' => $newStock,
+                    ':status'  => ($newStock <= 0) ? 'depleted' : 'active',
+                    ':bid'     => $batchId
+                ]);
+
+                $cleanReplacements[] = [
+                    'batch_id'       => $batchId,
+                    'product_id'     => (int)$batch['product_id'],
+                    'product_name'   => $batch['product_name'],
+                    'quantity'       => $qty,
+                    'unit_price'     => $unitPrice,
+                    'subtotal'       => $lineTotal,
+                    'item_condition' => 'new'
+                ];
+            }
+
+            $replacementTotal = round($replacementTotal, 2);
+            $netDifference = round($replacementTotal - $returnedTotal, 2);
+
+            $finalPaid = 0.0;
+            $changeDue = 0.0;
+            if ($netDifference > 0) {
+                if ($amountPaid < $netDifference) {
+                    $dueFmt = number_format($netDifference, 2);
+                    $paidFmt = number_format($amountPaid, 2);
+                    throw new InvalidArgumentException("Additional payment due is ₱{$dueFmt}, but received ₱{$paidFmt}.");
+                }
+                $finalPaid = round($amountPaid, 2);
+                $changeDue = round($finalPaid - $netDifference, 2);
+            }
+
+            $method = in_array($paymentMethod, ['cash', 'card', 'qr'], true) ? $paymentMethod : 'cash';
+
+            $this->execute("
+                INSERT INTO sale_exchanges (
+                    original_sale_id, user_id, returned_total, replacement_total,
+                    net_difference, amount_paid, change_due, payment_method, notes, created_at
+                )
+                VALUES (
+                    :sid, :uid, :ret, :rep,
+                    :diff, :paid, :chg, :method, :notes, NOW()
+                )
+            ", [
+                ':sid'    => $saleId,
+                ':uid'    => $userId,
+                ':ret'    => $returnedTotal,
+                ':rep'    => $replacementTotal,
+                ':diff'   => $netDifference,
+                ':paid'   => $finalPaid,
+                ':chg'    => $changeDue,
+                ':method' => $method,
+                ':notes'  => trim($notes) !== '' ? trim($notes) : null
+            ]);
+
+            $exchangeId = (int)$this->lastInsertId();
+
+            foreach (array_merge($cleanReturns, $cleanReplacements) as $idx => $exItem) {
+                $direction = ($idx < count($cleanReturns)) ? 'returned' : 'replacement';
+                $this->execute("
+                    INSERT INTO sale_exchange_items (
+                        exchange_id, direction, batch_id, product_id, quantity, unit_price, subtotal, item_condition
+                    )
+                    VALUES (:eid, :dir, :bid, :pid, :qty, :price, :sub, :cond)
+                ", [
+                    ':eid'   => $exchangeId,
+                    ':dir'   => $direction,
+                    ':bid'   => $exItem['batch_id'],
+                    ':pid'   => $exItem['product_id'],
+                    ':qty'   => $exItem['quantity'],
+                    ':price' => $exItem['unit_price'],
+                    ':sub'   => $exItem['subtotal'],
+                    ':cond'  => $exItem['item_condition']
+                ]);
+            }
+
+            $this->commit();
+
+            return [
+                'exchange_id'       => $exchangeId,
+                'original_sale_id'  => $saleId,
+                'invoice_number'    => $saleReceipt['invoice_number'],
+                'returned_total'    => $returnedTotal,
+                'replacement_total' => $replacementTotal,
+                'net_difference'    => $netDifference,
+                'amount_paid'       => $finalPaid,
+                'change_due'        => $changeDue,
+                'restocked_count'   => $restockedCount,
+                'damaged_count'     => $damagedCount
+            ];
+        } catch (Throwable $e) {
+            $this->rollBack();
+            throw $e;
+        }
     }
 }

@@ -43,6 +43,127 @@ class PosModel extends Model
     }
 
     /**
+     * Get POS catalog including in-stock FEFO batches plus out-of-stock products
+     * so cashiers can see stock levels and trigger Alternative Finder on 0-stock items.
+     */
+    public function getPosCatalog(): array
+    {
+        $inStock = $this->searchAvailableProducts();
+
+        $outOfStock = $this->fetchAll("
+            SELECT
+                0 AS batch_id,
+                'OUT-OF-STOCK' AS batch_number,
+                0 AS available_qty,
+                p.unit_price AS selling_price,
+                NULL AS expiry_date,
+                9999 AS days_to_expiry,
+                p.id AS product_id,
+                p.sku,
+                p.name AS product_name,
+                p.generic_name,
+                p.category,
+                p.dosage_form
+            FROM products p
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM batches b
+                WHERE b.product_id = p.id
+                  AND b.status = 'active'
+                  AND b.quantity > 0
+                  AND b.expiry_date >= CURRENT_DATE
+            )
+            ORDER BY p.name ASC
+        ");
+
+        return array_merge($inStock, $outOfStock);
+    }
+
+    /**
+     * Deterministic two-tier local fallback for finding 1-3 in-stock alternative medicines:
+     * Tier 1: generic_equivalent (exact generic_name match)
+     * Tier 2: therapeutic_alternative (different active ingredient in same category/class)
+     */
+    public function findLocalAlternatives(
+        string $queryName,
+        array $inStockCatalog,
+        string $targetCategory = '',
+        string $targetGeneric = ''
+    ): array {
+        $qLower = strtolower(trim($queryName));
+        $catLower = strtolower(trim($targetCategory));
+        $genLower = strtolower(trim($targetGeneric));
+        $tokens = array_values(array_filter(
+            preg_split('/[\s,\/\-]+/', $qLower . ' ' . $genLower) ?: [],
+            fn($t) => strlen($t) >= 3
+        ));
+
+        $scored = [];
+        $seenProducts = [];
+
+        foreach ($inStockCatalog as $item) {
+            $pid = (int)$item['product_id'];
+            if (isset($seenProducts[$pid])) {
+                continue;
+            }
+
+            $itemCat = strtolower(trim((string)($item['category'] ?? '')));
+            $itemGen = strtolower(trim((string)($item['generic_name'] ?? '')));
+            $itemName = strtolower(trim((string)($item['product_name'] ?? '')));
+
+            $isExactGeneric = ($genLower !== '' && $itemGen !== '' && $itemGen === $genLower)
+                || ($genLower === '' && $itemGen !== '' && $qLower !== '' && str_contains($qLower, $itemGen));
+
+            $isSameCategory = ($catLower !== '' && $itemCat !== '' && $itemCat === $catLower);
+
+            $keywordScore = 0;
+            foreach ($tokens as $tok) {
+                if (str_contains($itemName, $tok) || str_contains($itemGen, $tok) || str_contains($itemCat, $tok)) {
+                    $keywordScore += 10;
+                }
+            }
+
+            if (!$isExactGeneric && !$isSameCategory && $keywordScore === 0) {
+                continue;
+            }
+
+            $seenProducts[$pid] = true;
+
+            if ($isExactGeneric) {
+                $matchType = 'generic_equivalent';
+                $badgeLabel = 'Generic Equivalent';
+                $genericDisplay = !empty($item['generic_name']) ? $item['generic_name'] : $item['product_name'];
+                $clinicalNote = "Same active ingredient ({$genericDisplay}). May be substituted directly.";
+                $tierRank = 200;
+            } else {
+                $matchType = 'therapeutic_alternative';
+                $badgeLabel = 'Therapeutic Alternative - MD Approval Required';
+                $genericDisplay = !empty($item['generic_name']) ? $item['generic_name'] : 'different active ingredient';
+                $catDisplay = !empty($item['category']) ? $item['category'] : 'same therapeutic area';
+                $clinicalNote = "Different active ingredient ({$genericDisplay}) in {$catDisplay}. Verify drug class differences, patient allergies, and obtain prescriber approval.";
+                $tierRank = $isSameCategory ? 100 : 20;
+            }
+
+            $expiryBonus = ((int)$item['days_to_expiry'] > 30) ? 5 : 0;
+
+            $item['match_type'] = $matchType;
+            $item['badge_label'] = $badgeLabel;
+            $item['clinical_note'] = $clinicalNote;
+            $item['_score'] = $tierRank + $keywordScore + $expiryBonus;
+            $scored[] = $item;
+        }
+
+        usort($scored, fn($a, $b) => $b['_score'] <=> $a['_score']);
+        $top = array_slice($scored, 0, 3);
+        foreach ($top as &$t) {
+            unset($t['_score']);
+        }
+        unset($t);
+
+        return $top;
+    }
+
+    /**
      * Get single batch by ID with stock check
      */
     public function getBatchForSale(int $batchId): ?array

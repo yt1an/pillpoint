@@ -86,14 +86,22 @@
                                 <?php else: ?>
                                     <span class="tag tag-neutral">Regular</span>
                                 <?php endif; ?>
+                                <?php if ((int)($s['exchange_count'] ?? 0) > 0): ?>
+                                    <span class="tag tag-warning">Exchanged</span>
+                                <?php endif; ?>
                             </td>
                             <td>
                                 <span class="text-bold">₱<?= number_format((float)$s['total_amount'], 2) ?></span>
                             </td>
                             <td>
-                                <button type="button" class="btn btn-secondary btn-sm" onclick="viewSaleReceipt(<?= (int)$s['id'] ?>)">
-                                    View Receipt
-                                </button>
+                                <div class="header-actions">
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="viewSaleReceipt(<?= (int)$s['id'] ?>)">
+                                        View Receipt
+                                    </button>
+                                    <button type="button" class="btn btn-secondary btn-sm" onclick="openExchangeModal(<?= (int)$s['id'] ?>)">
+                                        Return / Exchange
+                                    </button>
+                                </div>
                             </td>
                         </tr>
                     <?php endforeach; ?>
@@ -185,8 +193,103 @@
             </div>
         </div>
         <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="openExchangeFromReceipt()">Return / Exchange</button>
             <button type="button" class="btn btn-secondary" onclick="window.print()">Print Receipt</button>
             <button type="button" class="btn btn-primary" onclick="closeModal('modal-sale-receipt')">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Modal: Customer Item Return & Exchange -->
+<div id="modal-sale-exchange" class="modal-overlay">
+    <div class="modal-content modal-content-wide">
+        <div class="modal-header">
+            <div>
+                <h3 class="card-title">Return / Exchange</h3>
+                <div class="text-muted text-xs" id="exchange-invoice-label">Receipt #</div>
+            </div>
+            <button type="button" class="modal-close" onclick="closeModal('modal-sale-exchange')">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="exchange-step">
+                <div class="exchange-step-title">Step 1: Select Returned Item(s)</div>
+                <div class="table-responsive">
+                    <table class="table">
+                        <thead>
+                            <tr>
+                                <th>Medicine (Batch)</th>
+                                <th>Returnable</th>
+                                <th>Unit Price</th>
+                                <th>Return Qty</th>
+                                <th>Condition</th>
+                            </tr>
+                        </thead>
+                        <tbody id="exchange-return-items-body"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="exchange-step">
+                <div class="exchange-step-title">Step 2: Select Replacement Item(s)</div>
+                <div class="form-group">
+                    <input type="text" id="exchange-catalog-search" class="input" placeholder="Search in-stock replacement medicine or batch..." oninput="filterExchangeCatalog(this.value)">
+                </div>
+                <div id="exchange-catalog-list" class="exchange-catalog-list"></div>
+
+                <div class="exchange-selected-header">Selected Replacements</div>
+                <div id="exchange-selected-list" class="exchange-selected-list">
+                    <div class="text-muted text-small">No replacement items selected (return only).</div>
+                </div>
+            </div>
+
+            <div class="exchange-step">
+                <div class="exchange-step-title">Step 3: Price Difference Calculation</div>
+                <div class="exchange-summary-box">
+                    <div class="cart-row">
+                        <span>Returned Value</span>
+                        <strong id="exchange-returned-total">₱0.00</strong>
+                    </div>
+                    <div class="cart-row">
+                        <span>Replacement Value</span>
+                        <strong id="exchange-replacement-total">₱0.00</strong>
+                    </div>
+                    <div class="cart-row-total">
+                        <span id="exchange-diff-label">Even Exchange</span>
+                        <span id="exchange-diff-amount">₱0.00</span>
+                    </div>
+                </div>
+
+                <div id="exchange-payment-box" class="grid-form-2 form-group is-hidden">
+                    <div>
+                        <label for="exchange-payment-method" class="form-label">Payment Method</label>
+                        <select id="exchange-payment-method" class="select">
+                            <option value="cash">Cash</option>
+                            <option value="card">Card</option>
+                            <option value="qr">Digital / QR</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="exchange-amount-paid" class="form-label">Cash Received (₱)</label>
+                        <input type="number" step="0.01" min="0" id="exchange-amount-paid" class="input" placeholder="0.00" oninput="recalculateExchangeTotals()">
+                    </div>
+                </div>
+
+                <div id="exchange-change-box" class="change-due-box is-hidden">
+                    <span>Change:</span>
+                    <strong id="exchange-change-due">₱0.00</strong>
+                </div>
+
+                <div class="form-group">
+                    <label for="exchange-notes" class="form-label">Reason / Notes (Optional)</label>
+                    <input type="text" id="exchange-notes" class="input" placeholder="e.g. Wrong dosage purchased, swapped for 500mg">
+                </div>
+
+                <div id="exchange-validation-msg" class="pos-validation-msg" role="alert"></div>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button type="button" class="btn btn-secondary" onclick="closeModal('modal-sale-exchange')">Cancel</button>
+            <button type="button" id="btn-submit-exchange" class="btn btn-primary" onclick="submitSaleExchange()">Complete Return / Exchange</button>
         </div>
     </div>
 </div>

@@ -98,7 +98,7 @@ class InventoryModel extends Model
     public function createBatch(array $data): int
     {
         $sql = "INSERT INTO batches (product_id, batch_number, quantity, initial_quantity, cost_price, selling_price, manufacture_date, expiry_date, status)
-                VALUES (:product_id, :batch_number, :quantity, :quantity, :cost_price, :selling_price, :manufacture_date, :expiry_date, :status)";
+                VALUES (:product_id, :batch_number, :initial_quantity, :quantity, :cost_price, :selling_price, :manufacture_date, :expiry_date, :status)";
 
         $qty = (int)$data['quantity'];
         $expiryDate = $data['expiry_date'];
@@ -107,6 +107,7 @@ class InventoryModel extends Model
         $this->execute($sql, [
             ':product_id'       => (int)$data['product_id'],
             ':batch_number'     => $data['batch_number'],
+            ':initial_quantity' => $qty,
             ':quantity'         => $qty,
             ':cost_price'       => (float)$data['cost_price'],
             ':selling_price'    => (float)$data['selling_price'],

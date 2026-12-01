@@ -69,14 +69,251 @@ let cart = [];
 function filterPosCatalog(query) {
     const q = query.toLowerCase().trim();
     const cards = document.querySelectorAll('.product-card');
+    let visibleCount = 0;
+
     cards.forEach(card => {
         const searchTerms = card.getAttribute('data-search') || '';
-        if (searchTerms.includes(q)) {
-            card.style.display = 'flex';
+        if (q === '' || searchTerms.includes(q)) {
+            card.classList.remove('is-hidden');
+            visibleCount++;
         } else {
-            card.style.display = 'none';
+            card.classList.add('is-hidden');
         }
     });
+
+    const noMatchBox = document.getElementById('pos-no-match-box');
+    const noMatchQuery = document.getElementById('pos-no-match-query');
+    if (noMatchBox) {
+        if (visibleCount === 0 && q !== '') {
+            if (noMatchQuery) noMatchQuery.textContent = query.trim();
+            noMatchBox.classList.remove('is-hidden');
+        } else {
+            noMatchBox.classList.add('is-hidden');
+        }
+    }
+}
+
+function handlePosSearchKeydown(event) {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+
+    const searchInput = document.getElementById('pos-search');
+    const visibleCards = Array.from(document.querySelectorAll('.product-card:not(.is-hidden)'));
+
+    if (visibleCards.length === 1) {
+        const card = visibleCards[0];
+        const qty = parseInt(card.getAttribute('data-available-qty') || '0', 10);
+        if (qty > 0) {
+            card.click();
+            if (searchInput) searchInput.select();
+        } else {
+            findAlternativeForProduct(
+                parseInt(card.getAttribute('data-product-id') || '0', 10),
+                card.getAttribute('data-product-name') || '',
+                card.getAttribute('data-category') || '',
+                card.getAttribute('data-generic-name') || ''
+            );
+        }
+    } else if (visibleCards.length === 0 && searchInput && searchInput.value.trim() !== '') {
+        findAlternativeForSearch();
+    }
+}
+
+function showPosQtyNotice(message) {
+    const noticeEl = document.getElementById('pos-qty-notice');
+    if (!noticeEl) return;
+    if (!message) {
+        noticeEl.textContent = '';
+        noticeEl.classList.remove('is-visible');
+        return;
+    }
+    noticeEl.textContent = message;
+    noticeEl.classList.add('is-visible');
+}
+
+function setCartItemQty(batchId, inputEl) {
+    const item = cart.find(i => i.batch_id === batchId);
+    if (!item || !inputEl) return;
+
+    const raw = inputEl.value.trim();
+    if (raw === '') {
+        return;
+    }
+
+    let parsed = parseInt(raw, 10);
+    if (isNaN(parsed) || parsed < 1) {
+        parsed = 1;
+        inputEl.value = '1';
+        showPosQtyNotice('');
+    } else if (parsed > item.available_qty) {
+        parsed = item.available_qty;
+        inputEl.value = String(item.available_qty);
+        showPosQtyNotice(`Maximum available stock for ${item.product_name} (Batch ${item.batch_number}) is ${item.available_qty} units.`);
+    } else {
+        showPosQtyNotice('');
+    }
+
+    item.quantity = parsed;
+    const row = inputEl.closest('.cart-item');
+    const lineTotalEl = row ? row.querySelector('.cart-item-line-total') : null;
+    if (lineTotalEl) {
+        lineTotalEl.textContent = `₱${(item.unit_price * item.quantity).toFixed(2)}`;
+    }
+    calculateChange();
+}
+
+function normalizeCartItemQty(batchId, inputEl) {
+    const item = cart.find(i => i.batch_id === batchId);
+    if (!item || !inputEl) return;
+
+    const raw = inputEl.value.trim();
+    let parsed = parseInt(raw, 10);
+    if (raw === '' || isNaN(parsed) || parsed < 1) {
+        parsed = 1;
+    } else if (parsed > item.available_qty) {
+        parsed = item.available_qty;
+        showPosQtyNotice(`Maximum available stock for ${item.product_name} (Batch ${item.batch_number}) is ${item.available_qty} units.`);
+    }
+    item.quantity = parsed;
+    inputEl.value = String(parsed);
+
+    const row = inputEl.closest('.cart-item');
+    const lineTotalEl = row ? row.querySelector('.cart-item-line-total') : null;
+    if (lineTotalEl) {
+        lineTotalEl.textContent = `₱${(item.unit_price * item.quantity).toFixed(2)}`;
+    }
+    calculateChange();
+}
+
+function findAlternativeForSearch() {
+    const searchInput = document.getElementById('pos-search');
+    const query = searchInput ? searchInput.value.trim() : '';
+    if (!query) return;
+    requestPosAlternatives({ query: query, product_id: 0, category: '', generic_name: '' });
+}
+
+function findAlternativeForProduct(productId, productName, category, genericName) {
+    requestPosAlternatives({
+        query: productName,
+        product_id: productId || 0,
+        category: category || '',
+        generic_name: genericName || ''
+    });
+}
+
+async function requestPosAlternatives(payload) {
+    const subtitleEl = document.getElementById('pos-alt-subtitle');
+    const badgeEl = document.getElementById('pos-alt-source-badge');
+    const bodyEl = document.getElementById('pos-alt-body');
+
+    if (subtitleEl) subtitleEl.textContent = `Alternatives for: ${payload.query}`;
+    if (badgeEl) {
+        badgeEl.textContent = 'Checking';
+        badgeEl.className = 'tag tag-neutral';
+    }
+    if (bodyEl) {
+        bodyEl.innerHTML = '<div class="table-empty">Finding matching in-stock medicines...</div>';
+    }
+    openModal('modal-pos-alternatives');
+
+    try {
+        const response = await fetch(`${APP_BASE_URL}/index.php?r=pos/find_alternative`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: JSON.stringify(payload)
+        });
+        const res = await response.json();
+
+        if (!res.success) {
+            if (bodyEl) bodyEl.innerHTML = `<div class="table-empty">${res.message || 'Could not find alternatives.'}</div>`;
+            return;
+        }
+
+        if (badgeEl) {
+            badgeEl.textContent = res.source || 'Catalog Match';
+            badgeEl.className = res.source === 'Gemini AI' ? 'tag tag-success' : 'tag tag-info';
+        }
+
+        const alts = Array.isArray(res.alternatives) ? res.alternatives : [];
+        if (!bodyEl) return;
+
+        if (alts.length === 0) {
+            bodyEl.innerHTML = '<div class="table-empty">No matching in-stock alternatives found in the catalog.</div>';
+            return;
+        }
+
+        bodyEl.innerHTML = '';
+        alts.forEach(alt => {
+            const isGenericEq = alt.match_type === 'generic_equivalent';
+            const card = document.createElement('div');
+            card.className = 'alt-item-card';
+
+            const info = document.createElement('div');
+            info.className = 'alt-item-info';
+
+            const badgeWrap = document.createElement('div');
+            badgeWrap.className = 'alt-item-badge-row';
+            const badge = document.createElement('span');
+            badge.className = isGenericEq ? 'tag tag-success' : 'tag tag-warning';
+            badge.textContent = alt.badge_label || (isGenericEq ? 'Generic Equivalent' : 'Therapeutic Alternative - MD Approval Required');
+            badgeWrap.appendChild(badge);
+
+            const title = document.createElement('div');
+            title.className = 'text-bold';
+            title.textContent = alt.product_name;
+
+            const meta = document.createElement('div');
+            meta.className = 'text-secondary text-small';
+            const genericPart = alt.generic_name ? `${alt.generic_name} • ` : '';
+            meta.textContent = `${genericPart}${alt.category} • Batch ${alt.batch_number} • Stock: ${alt.available_qty} • ₱${Number(alt.selling_price).toFixed(2)}`;
+
+            const note = document.createElement('div');
+            note.className = 'text-muted text-xs text-sm-margin';
+            note.textContent = alt.clinical_note || '';
+
+            info.appendChild(badgeWrap);
+            info.appendChild(title);
+            info.appendChild(meta);
+            info.appendChild(note);
+
+            const addBtn = document.createElement('button');
+            addBtn.type = 'button';
+            addBtn.className = isGenericEq ? 'btn btn-primary btn-sm' : 'btn btn-secondary btn-sm';
+            addBtn.textContent = isGenericEq ? 'Add to Cart' : 'Select Alternative';
+            addBtn.addEventListener('click', () => {
+                if (!isGenericEq) {
+                    const approved = confirm(
+                        `Therapeutic Alternative Selected (${alt.product_name}):\n\n` +
+                        'Please confirm that prescriber (MD) approval and patient allergy verification have been completed before adding to cart.'
+                    );
+                    if (!approved) {
+                        return;
+                    }
+                }
+                addToCart({
+                    batch_id: Number(alt.batch_id),
+                    product_id: Number(alt.product_id),
+                    product_name: alt.product_name,
+                    batch_number: alt.batch_number,
+                    selling_price: Number(alt.selling_price),
+                    available_qty: Number(alt.available_qty),
+                    expiry_date: alt.expiry_date
+                });
+                closeModal('modal-pos-alternatives');
+            });
+
+            card.appendChild(info);
+            card.appendChild(addBtn);
+            bodyEl.appendChild(card);
+        });
+    } catch (err) {
+        if (bodyEl) {
+            bodyEl.innerHTML = `<div class="table-empty">Error finding alternatives: ${err.message}</div>`;
+        }
+    }
 }
 
 function addToCart(product) {
@@ -135,6 +372,7 @@ function clearCart() {
     if (cart.length === 0) return;
     if (confirm('Clear all items from the current cart?')) {
         cart = [];
+        showPosQtyNotice('');
         renderCart();
     }
 }
@@ -286,12 +524,21 @@ function renderCart() {
 
             <div class="cart-item-qty">
                 <button type="button" class="btn btn-secondary btn-sm" onclick="updateCartItemQty(${item.batch_id}, -1)">-</button>
-                <span class="cart-item-qty-val">${item.quantity}</span>
+                <input
+                    type="number"
+                    min="1"
+                    max="${item.available_qty}"
+                    value="${item.quantity}"
+                    class="input cart-item-qty-input"
+                    aria-label="Quantity"
+                    oninput="setCartItemQty(${item.batch_id}, this)"
+                    onchange="normalizeCartItemQty(${item.batch_id}, this)"
+                >
                 <button type="button" class="btn btn-secondary btn-sm" onclick="updateCartItemQty(${item.batch_id}, 1)">+</button>
             </div>
 
             <div class="cart-item-price">
-                <div>₱${itemSubtotal.toFixed(2)}</div>
+                <div class="cart-item-line-total">₱${itemSubtotal.toFixed(2)}</div>
                 <button type="button" class="cart-item-remove" onclick="removeFromCart(${item.batch_id})">Remove</button>
             </div>
         `;
@@ -368,6 +615,7 @@ async function submitCheckout() {
         if (res.success && res.receipt) {
             displayReceipt(res.receipt);
             cart = [];
+            showPosQtyNotice('');
             hasSeniorPwdDiscount = false;
             updateDiscountButtonUI();
             if (tenderedInput) tenderedInput.value = '';
@@ -596,7 +844,10 @@ async function viewSaleReceipt(saleId) {
     }
 }
 
+let activeReceiptSaleId = 0;
+
 function displaySaleHistoryReceipt(receipt) {
+    activeReceiptSaleId = Number(receipt.sale_id || 0);
     const invoiceEl = document.getElementById('sale-receipt-invoice');
     const dateEl = document.getElementById('sale-receipt-date');
     const cashierEl = document.getElementById('sale-receipt-cashier');
@@ -790,4 +1041,409 @@ function previewSettingsAvatar(input) {
         }
     };
     reader.readAsDataURL(file);
+}
+
+// =============================================================================
+// 8. Sales History Return & Exchange Workflow
+// =============================================================================
+let exchangeState = {
+    saleId: 0,
+    saleItems: [],
+    catalog: [],
+    replacements: []
+};
+
+function openExchangeFromReceipt() {
+    if (!activeReceiptSaleId) return;
+    closeModal('modal-sale-receipt');
+    openExchangeModal(activeReceiptSaleId);
+}
+
+async function openExchangeModal(saleId) {
+    exchangeState = { saleId: saleId, saleItems: [], catalog: [], replacements: [] };
+
+    const invoiceLabel = document.getElementById('exchange-invoice-label');
+    const returnBody = document.getElementById('exchange-return-items-body');
+    const catalogList = document.getElementById('exchange-catalog-list');
+    const searchInput = document.getElementById('exchange-catalog-search');
+    const amountInput = document.getElementById('exchange-amount-paid');
+    const notesInput = document.getElementById('exchange-notes');
+
+    if (invoiceLabel) invoiceLabel.textContent = 'Loading transaction...';
+    if (returnBody) returnBody.innerHTML = '<tr><td colspan="5" class="table-empty">Loading items...</td></tr>';
+    if (catalogList) catalogList.innerHTML = '';
+    if (searchInput) searchInput.value = '';
+    if (amountInput) amountInput.value = '';
+    if (notesInput) notesInput.value = '';
+    showExchangeValidation('');
+
+    openModal('modal-sale-exchange');
+
+    try {
+        const response = await fetch(`${APP_BASE_URL}/index.php?r=sales/exchange_data&id=${encodeURIComponent(saleId)}`, {
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        const res = await response.json();
+        if (!res.success || !res.sale) {
+            showExchangeValidation(res.message || 'Could not load sale details.');
+            return;
+        }
+
+        exchangeState.saleItems = Array.isArray(res.sale.items) ? res.sale.items : [];
+        exchangeState.catalog = Array.isArray(res.catalog) ? res.catalog : [];
+
+        if (invoiceLabel) {
+            invoiceLabel.textContent = `Receipt: ${res.sale.invoice_number} (${res.sale.customer_name || 'Walk-in Customer'})`;
+        }
+
+        renderExchangeReturnItems();
+        renderExchangeCatalog('');
+        renderExchangeReplacements();
+        recalculateExchangeTotals();
+    } catch (err) {
+        showExchangeValidation('Error loading exchange data: ' + err.message);
+    }
+}
+
+function renderExchangeReturnItems() {
+    const tbody = document.getElementById('exchange-return-items-body');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    if (exchangeState.saleItems.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="5" class="table-empty">No items found on this receipt.</td></tr>';
+        return;
+    }
+
+    exchangeState.saleItems.forEach((item, idx) => {
+        const tr = document.createElement('tr');
+        const maxQty = Number(item.returnable_qty || 0);
+
+        const tdMed = document.createElement('td');
+        tdMed.innerHTML = `<div class="text-bold"></div><div class="text-muted text-xs"></div>`;
+        tdMed.querySelector('.text-bold').textContent = item.product_name;
+        tdMed.querySelector('.text-xs').textContent = `Batch: ${item.batch_number}`;
+
+        const tdAvail = document.createElement('td');
+        tdAvail.textContent = `${maxQty} / ${item.quantity}`;
+
+        const tdPrice = document.createElement('td');
+        tdPrice.textContent = `₱${Number(item.unit_price).toFixed(2)}`;
+
+        const tdQty = document.createElement('td');
+        const qtyInput = document.createElement('input');
+        qtyInput.type = 'number';
+        qtyInput.min = '0';
+        qtyInput.max = String(maxQty);
+        qtyInput.value = '0';
+        qtyInput.disabled = maxQty <= 0;
+        qtyInput.className = 'input cart-item-qty-input';
+        qtyInput.setAttribute('data-return-idx', String(idx));
+        qtyInput.addEventListener('input', () => {
+            let v = parseInt(qtyInput.value || '0', 10);
+            if (isNaN(v) || v < 0) v = 0;
+            if (v > maxQty) v = maxQty;
+            qtyInput.value = String(v);
+            recalculateExchangeTotals();
+        });
+        tdQty.appendChild(qtyInput);
+
+        const tdCond = document.createElement('td');
+        const condSelect = document.createElement('select');
+        condSelect.className = 'select';
+        condSelect.disabled = maxQty <= 0;
+        condSelect.setAttribute('data-return-cond-idx', String(idx));
+        condSelect.innerHTML = `
+            <option value="restockable">Sealed / Restockable</option>
+            <option value="damaged">Opened / Damaged</option>
+        `;
+        tdCond.appendChild(condSelect);
+
+        tr.appendChild(tdMed);
+        tr.appendChild(tdAvail);
+        tr.appendChild(tdPrice);
+        tr.appendChild(tdQty);
+        tr.appendChild(tdCond);
+        tbody.appendChild(tr);
+    });
+}
+
+function filterExchangeCatalog(query) {
+    renderExchangeCatalog(query || '');
+}
+
+function renderExchangeCatalog(query) {
+    const listEl = document.getElementById('exchange-catalog-list');
+    if (!listEl) return;
+
+    const q = query.toLowerCase().trim();
+    const matches = exchangeState.catalog.filter(item => {
+        if (q === '') return true;
+        const blob = `${item.product_name} ${item.generic_name || ''} ${item.category || ''} ${item.batch_number}`.toLowerCase();
+        return blob.includes(q);
+    }).slice(0, 20);
+
+    listEl.innerHTML = '';
+    if (matches.length === 0) {
+        listEl.innerHTML = '<div class="text-muted text-small">No matching in-stock batches found.</div>';
+        return;
+    }
+
+    matches.forEach(item => {
+        const row = document.createElement('div');
+        row.className = 'exchange-catalog-row';
+
+        const info = document.createElement('div');
+        const nameEl = document.createElement('div');
+        nameEl.className = 'text-bold text-small';
+        nameEl.textContent = item.product_name;
+
+        const subEl = document.createElement('div');
+        subEl.className = 'text-muted text-xs';
+        subEl.textContent = `Batch: ${item.batch_number} • Stock: ${item.available_qty} • ₱${Number(item.selling_price).toFixed(2)}`;
+
+        info.appendChild(nameEl);
+        info.appendChild(subEl);
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn btn-secondary btn-sm';
+        btn.textContent = 'Add';
+        btn.addEventListener('click', () => addExchangeReplacement(item));
+
+        row.appendChild(info);
+        row.appendChild(btn);
+        listEl.appendChild(row);
+    });
+}
+
+function addExchangeReplacement(item) {
+    const batchId = Number(item.batch_id);
+    const existing = exchangeState.replacements.find(r => r.batch_id === batchId);
+    if (existing) {
+        if (existing.quantity + 1 > Number(item.available_qty)) {
+            showExchangeValidation(`Maximum available stock for ${item.product_name} (Batch ${item.batch_number}) is ${item.available_qty}.`);
+            return;
+        }
+        existing.quantity += 1;
+    } else {
+        exchangeState.replacements.push({
+            batch_id: batchId,
+            product_name: item.product_name,
+            batch_number: item.batch_number,
+            unit_price: Number(item.selling_price),
+            available_qty: Number(item.available_qty),
+            quantity: 1
+        });
+    }
+    showExchangeValidation('');
+    renderExchangeReplacements();
+    recalculateExchangeTotals();
+}
+
+function renderExchangeReplacements() {
+    const container = document.getElementById('exchange-selected-list');
+    if (!container) return;
+
+    if (exchangeState.replacements.length === 0) {
+        container.innerHTML = '<div class="text-muted text-small">No replacement items selected (return only).</div>';
+        return;
+    }
+
+    container.innerHTML = '';
+    exchangeState.replacements.forEach((rep, idx) => {
+        const row = document.createElement('div');
+        row.className = 'cart-item';
+
+        const info = document.createElement('div');
+        info.className = 'cart-item-info';
+        info.innerHTML = `<div class="cart-item-title"></div><div class="cart-item-sub"></div>`;
+        info.querySelector('.cart-item-title').textContent = rep.product_name;
+        info.querySelector('.cart-item-sub').textContent = `Batch: ${rep.batch_number} • ₱${rep.unit_price.toFixed(2)}/ea`;
+
+        const qtyWrap = document.createElement('div');
+        qtyWrap.className = 'cart-item-qty';
+        const qtyInput = document.createElement('input');
+        qtyInput.type = 'number';
+        qtyInput.min = '1';
+        qtyInput.max = String(rep.available_qty);
+        qtyInput.value = String(rep.quantity);
+        qtyInput.className = 'input cart-item-qty-input';
+        qtyInput.addEventListener('input', () => {
+            let v = parseInt(qtyInput.value || '1', 10);
+            if (isNaN(v) || v < 1) v = 1;
+            if (v > rep.available_qty) {
+                v = rep.available_qty;
+                showExchangeValidation(`Maximum available stock for ${rep.product_name} is ${rep.available_qty}.`);
+            } else {
+                showExchangeValidation('');
+            }
+            rep.quantity = v;
+            qtyInput.value = String(v);
+            priceEl.textContent = `₱${(rep.unit_price * rep.quantity).toFixed(2)}`;
+            recalculateExchangeTotals();
+        });
+        qtyWrap.appendChild(qtyInput);
+
+        const priceWrap = document.createElement('div');
+        priceWrap.className = 'cart-item-price';
+        const priceEl = document.createElement('div');
+        priceEl.textContent = `₱${(rep.unit_price * rep.quantity).toFixed(2)}`;
+        const remBtn = document.createElement('button');
+        remBtn.type = 'button';
+        remBtn.className = 'cart-item-remove';
+        remBtn.textContent = 'Remove';
+        remBtn.addEventListener('click', () => {
+            exchangeState.replacements.splice(idx, 1);
+            renderExchangeReplacements();
+            recalculateExchangeTotals();
+        });
+        priceWrap.appendChild(priceEl);
+        priceWrap.appendChild(remBtn);
+
+        row.appendChild(info);
+        row.appendChild(qtyWrap);
+        row.appendChild(priceWrap);
+        container.appendChild(row);
+    });
+}
+
+function getSelectedReturnPayload() {
+    const returns = [];
+    exchangeState.saleItems.forEach((item, idx) => {
+        const qtyEl = document.querySelector(`[data-return-idx="${idx}"]`);
+        const condEl = document.querySelector(`[data-return-cond-idx="${idx}"]`);
+        const qty = qtyEl ? parseInt(qtyEl.value || '0', 10) : 0;
+        if (qty > 0) {
+            returns.push({
+                sale_item_id: Number(item.sale_item_id),
+                quantity: qty,
+                condition: condEl ? condEl.value : 'restockable',
+                unit_price: Number(item.unit_price)
+            });
+        }
+    });
+    return returns;
+}
+
+function recalculateExchangeTotals() {
+    const returns = getSelectedReturnPayload();
+    const returnedTotal = roundMoney(returns.reduce((sum, r) => sum + (r.unit_price * r.quantity), 0));
+    const replacementTotal = roundMoney(exchangeState.replacements.reduce((sum, r) => sum + (r.unit_price * r.quantity), 0));
+    const diff = roundMoney(replacementTotal - returnedTotal);
+
+    const retEl = document.getElementById('exchange-returned-total');
+    const repEl = document.getElementById('exchange-replacement-total');
+    const diffLabelEl = document.getElementById('exchange-diff-label');
+    const diffAmtEl = document.getElementById('exchange-diff-amount');
+    const payBox = document.getElementById('exchange-payment-box');
+    const changeBox = document.getElementById('exchange-change-box');
+    const changeEl = document.getElementById('exchange-change-due');
+    const paidInput = document.getElementById('exchange-amount-paid');
+
+    if (retEl) retEl.textContent = `₱${returnedTotal.toFixed(2)}`;
+    if (repEl) repEl.textContent = `₱${replacementTotal.toFixed(2)}`;
+
+    if (diff > 0) {
+        if (diffLabelEl) diffLabelEl.textContent = 'Additional Payment Due';
+        if (diffAmtEl) diffAmtEl.textContent = `₱${diff.toFixed(2)}`;
+        if (payBox) payBox.classList.remove('is-hidden');
+        if (changeBox) changeBox.classList.remove('is-hidden');
+        const paid = paidInput ? parseFloat(paidInput.value || '0') : 0;
+        const change = (!isNaN(paid) && paid >= diff) ? roundMoney(paid - diff) : 0;
+        if (changeEl) changeEl.textContent = `₱${change.toFixed(2)}`;
+    } else if (diff < 0) {
+        if (diffLabelEl) diffLabelEl.textContent = 'Balance / Refund Difference';
+        if (diffAmtEl) diffAmtEl.textContent = `₱${Math.abs(diff).toFixed(2)}`;
+        if (payBox) payBox.classList.add('is-hidden');
+        if (changeBox) changeBox.classList.add('is-hidden');
+    } else {
+        if (diffLabelEl) diffLabelEl.textContent = 'Even Exchange';
+        if (diffAmtEl) diffAmtEl.textContent = '₱0.00';
+        if (payBox) payBox.classList.add('is-hidden');
+        if (changeBox) changeBox.classList.add('is-hidden');
+    }
+}
+
+function showExchangeValidation(message) {
+    const el = document.getElementById('exchange-validation-msg');
+    if (!el) return;
+    if (!message) {
+        el.textContent = '';
+        el.classList.remove('is-visible');
+        return;
+    }
+    el.textContent = message;
+    el.classList.add('is-visible');
+}
+
+async function submitSaleExchange() {
+    const returned = getSelectedReturnPayload();
+    if (returned.length === 0) {
+        showExchangeValidation('Select at least one returned item and quantity.');
+        return;
+    }
+
+    const returnedTotal = roundMoney(returned.reduce((sum, r) => sum + (r.unit_price * r.quantity), 0));
+    const replacementTotal = roundMoney(exchangeState.replacements.reduce((sum, r) => sum + (r.unit_price * r.quantity), 0));
+    const diff = roundMoney(replacementTotal - returnedTotal);
+
+    const paidInput = document.getElementById('exchange-amount-paid');
+    const methodSelect = document.getElementById('exchange-payment-method');
+    const notesInput = document.getElementById('exchange-notes');
+    const amountPaid = paidInput ? parseFloat(paidInput.value || '0') : 0;
+
+    if (diff > 0 && (isNaN(amountPaid) || amountPaid < diff)) {
+        showExchangeValidation(`Additional payment due is ₱${diff.toFixed(2)}. Enter sufficient cash received.`);
+        if (paidInput) paidInput.focus();
+        return;
+    }
+
+    showExchangeValidation('');
+    const btn = document.getElementById('btn-submit-exchange');
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Processing...';
+    }
+
+    try {
+        const response = await fetch(`${APP_BASE_URL}/index.php?r=sales/process_exchange`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest'
+            },
+            body: JSON.stringify({
+                sale_id: exchangeState.saleId,
+                returned_items: returned.map(r => ({
+                    sale_item_id: r.sale_item_id,
+                    quantity: r.quantity,
+                    condition: r.condition
+                })),
+                replacement_items: exchangeState.replacements.map(r => ({
+                    batch_id: r.batch_id,
+                    quantity: r.quantity
+                })),
+                amount_paid: diff > 0 ? amountPaid : 0,
+                payment_method: methodSelect ? methodSelect.value : 'cash',
+                notes: notesInput ? notesInput.value.trim() : ''
+            })
+        });
+        const res = await response.json();
+
+        if (res.success) {
+            alert(res.message || 'Return / exchange completed successfully.');
+            closeModal('modal-sale-exchange');
+            window.location.reload();
+        } else {
+            showExchangeValidation(res.message || 'Could not complete return / exchange.');
+        }
+    } catch (err) {
+        showExchangeValidation('Server error: ' + err.message);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = 'Complete Return / Exchange';
+        }
+    }
 }

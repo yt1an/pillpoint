@@ -47,6 +47,32 @@
 
 <div class="card">
     <div class="card-header">
+        <div>
+            <h2 class="card-title">Insights Summary</h2>
+            <span class="card-subtitle">
+                Updated: <?= htmlspecialchars((string)($insights['updated_at'] ?? date('Y-m-d H:i:s'))) ?>
+            </span>
+        </div>
+        <div class="header-actions">
+            <span class="tag <?= ($insights['source'] ?? '') === 'Gemini AI' ? 'tag-success' : 'tag-neutral' ?>">
+                <?= htmlspecialchars((string)($insights['source'] ?? 'Standard Summary')) ?>
+            </span>
+            <a href="<?= BASE_URL ?>/index.php?r=reports/refresh_insights&amp;period=<?= htmlspecialchars($period) ?>" class="btn btn-secondary btn-sm">
+                Refresh Summary
+            </a>
+        </div>
+    </div>
+    <div class="card-body">
+        <ul class="insights-list">
+            <?php foreach (($insights['bullets'] ?? []) as $bullet): ?>
+                <li><?= htmlspecialchars($bullet) ?></li>
+            <?php endforeach; ?>
+        </ul>
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header">
         <h2 class="card-title"><?= $period === 'monthly' ? 'Monthly Revenue Chart' : 'Daily Revenue Chart' ?></h2>
         <span class="card-subtitle"><?= $period === 'monthly' ? 'Last 12 months' : 'Last 30 days' ?></span>
     </div>

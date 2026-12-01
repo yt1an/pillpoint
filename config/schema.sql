@@ -96,6 +96,49 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     INDEX idx_audit_created (created_at)
 ) ENGINE=InnoDB;
 
+-- 7. Sale Exchanges Table
+CREATE TABLE IF NOT EXISTS sale_exchanges (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    original_sale_id INT NOT NULL,
+    user_id INT NULL,
+    returned_total DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    replacement_total DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    net_difference DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    amount_paid DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    change_due DECIMAL(10,2) NOT NULL DEFAULT 0.00,
+    payment_method ENUM('cash', 'card', 'qr') NOT NULL DEFAULT 'cash',
+    notes VARCHAR(255) NULL DEFAULT NULL,
+    created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (original_sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE SET NULL,
+    INDEX idx_exchange_created (created_at)
+) ENGINE=InnoDB;
+
+-- 8. Sale Exchange Items Table
+CREATE TABLE IF NOT EXISTS sale_exchange_items (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    exchange_id INT NOT NULL,
+    direction ENUM('returned', 'replacement') NOT NULL,
+    batch_id INT NOT NULL,
+    product_id INT NOT NULL,
+    quantity INT NOT NULL,
+    unit_price DECIMAL(10,2) NOT NULL,
+    subtotal DECIMAL(10,2) NOT NULL,
+    item_condition ENUM('restockable', 'damaged', 'new') NOT NULL DEFAULT 'new',
+    FOREIGN KEY (exchange_id) REFERENCES sale_exchanges(id) ON DELETE CASCADE,
+    FOREIGN KEY (batch_id) REFERENCES batches(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- 9. Daily AI Sales Report Cache Table
+CREATE TABLE IF NOT EXISTS ai_report_cache (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    report_date DATE NOT NULL UNIQUE,
+    source VARCHAR(50) NOT NULL DEFAULT 'Standard Summary',
+    bullets_json TEXT NOT NULL,
+    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
 -- -------------------------------------------------------------
 -- SEED DATA
 -- -------------------------------------------------------------
