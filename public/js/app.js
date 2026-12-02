@@ -746,6 +746,37 @@ async function triggerInventoryExpiryCheck() {
     }
 }
 
+async function triggerInventoryLowStockCheck() {
+    const btn = document.getElementById('btn-inv-check-low-stock');
+    const textEl = document.getElementById('inv-low-stock-text');
+    const spinnerEl = document.getElementById('inv-low-stock-spinner');
+
+    if (btn) btn.disabled = true;
+    if (textEl) textEl.classList.add('spinner-text-hidden');
+    if (spinnerEl) spinnerEl.classList.remove('spinner-text-hidden');
+
+    try {
+        const response = await fetch(`${APP_BASE_URL}/index.php?r=inventory/check_low_stock`, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        });
+        const res = await response.json();
+
+        if (res.success) {
+            const msg = res.mail_message || 'Low-stock check completed.';
+            renderStatusBanner('inventory-status-banner', 'inventory-status-title', 'inventory-status-text', res.mail_status, msg);
+        } else {
+            renderStatusBanner('inventory-status-banner', 'inventory-status-title', 'inventory-status-text', 'error', res.message || 'Could not run low-stock check.');
+        }
+    } catch (err) {
+        renderStatusBanner('inventory-status-banner', 'inventory-status-title', 'inventory-status-text', 'error', 'Could not connect to low-stock check: ' + err.message);
+    } finally {
+        if (btn) btn.disabled = false;
+        if (textEl) textEl.classList.remove('spinner-text-hidden');
+        if (spinnerEl) spinnerEl.classList.add('spinner-text-hidden');
+    }
+}
+
 async function triggerAiRiskAnalysis() {
     const btn = document.getElementById('btn-run-ai');
     const textEl = document.getElementById('ai-btn-text');

@@ -17,6 +17,10 @@
             <span id="inv-check-text">Check Expiry &amp; Notify Owner</span>
             <span id="inv-check-spinner" class="spinner-text-hidden">Checking...</span>
         </button>
+        <button type="button" id="btn-inv-check-low-stock" class="btn btn-secondary" onclick="triggerInventoryLowStockCheck()">
+            <span id="inv-low-stock-text">Check Low Stock &amp; Notify Owner</span>
+            <span id="inv-low-stock-spinner" class="spinner-text-hidden">Checking...</span>
+        </button>
     </div>
 </div>
 

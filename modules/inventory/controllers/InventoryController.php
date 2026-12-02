@@ -365,6 +365,100 @@ class InventoryController extends Controller
     }
 
     /**
+     * Manual Low-Stock Reorder Check & Owner Email Alert:
+     * Aggregates non-expired stock per medicine, cross-checks with High-Risk expiring batches,
+     * and always sends an email on manual click (or All Clear summary if all stock is healthy).
+     */
+    public function checkLowStock(): void
+    {
+        $lowStockItems = $this->model->getLowStockMedicines(20);
+        $riskData = $this->model->getBatchExpirationRiskData(30);
+
+        // Map any High-Risk expiring batches per product_id for smart reorder guidance
+        $highRiskByProduct = [];
+        foreach ($riskData as $batch) {
+            if (($batch['risk_tier'] ?? '') === 'High') {
+                $pid = (int)$batch['product_id'];
+                if (!isset($highRiskByProduct[$pid])) {
+                    $highRiskByProduct[$pid] = $batch;
+                }
+            }
+        }
+
+        foreach ($lowStockItems as &$item) {
+            $pid = (int)$item['product_id'];
+            $item['stock_status'] = ((int)$item['total_stock'] <= 0) ? 'Out of Stock' : 'Low Stock';
+            if (isset($highRiskByProduct[$pid])) {
+                $b = $highRiskByProduct[$pid];
+                $item['has_high_risk_expiry'] = true;
+                $item['expiry_guidance'] = "Clear expiring stock first (Batch {$b['batch_number']} expires {$b['expiry_date']}).";
+            } else {
+                $item['has_high_risk_expiry'] = false;
+                $item['expiry_guidance'] = 'Reorder normally.';
+            }
+        }
+        unset($item);
+
+        $lowCount = count($lowStockItems);
+        $mailStatus = 'disabled';
+        $mailMessage = 'Low-stock check complete, but email was not sent: MAIL_ENABLED is false or no recipient email is configured in Account Settings / .env.';
+
+        if (MAIL_ENABLED) {
+            $recipients = $this->model->getExpiryAlertRecipients();
+            if (empty($recipients) && trim(OWNER_EMAIL) !== '' && filter_var(trim(OWNER_EMAIL), FILTER_VALIDATE_EMAIL)) {
+                $recipients = [trim(OWNER_EMAIL)];
+            }
+
+            if (empty($recipients)) {
+                $mailStatus = 'disabled';
+                $mailMessage = 'Low-stock check complete, but email was not sent: MAIL_ENABLED is false or no recipient email is configured in Account Settings / .env.';
+            } else {
+                $sentTo = [];
+                $errors = [];
+                foreach ($recipients as $recipientEmail) {
+                    $mailResult = Mailer::sendLowStockAlert($recipientEmail, $lowStockItems);
+                    if ($mailResult['success']) {
+                        $sentTo[] = $recipientEmail;
+                    } else {
+                        $errors[] = $recipientEmail . ' (' . $mailResult['message'] . ')';
+                    }
+                }
+
+                if (!empty($sentTo)) {
+                    $mailStatus = 'sent';
+                    $mailMessage = 'Low-stock check complete. Reorder alert email sent to ' . implode(', ', $sentTo) . " ({$lowCount} low-stock item(s)).";
+                    if (!empty($errors)) {
+                        $mailMessage .= ' Failed for: ' . implode('; ', $errors);
+                    }
+                } else {
+                    $mailStatus = 'error';
+                    $mailMessage = 'Low-stock check complete, but email delivery failed: ' . implode('; ', $errors);
+                }
+            }
+        }
+
+        $_SESSION['inventory_mail_flash'] = [
+            'status'  => $mailStatus,
+            'message' => $mailMessage
+        ];
+
+        Audit::log(
+            'LOW_STOCK_CHECK_RUN',
+            'products',
+            null,
+            $mailMessage
+        );
+
+        $this->json([
+            'success'         => true,
+            'mail_status'     => $mailStatus,
+            'mail_message'    => $mailMessage,
+            'low_stock_count' => $lowCount,
+            'data'            => $lowStockItems
+        ]);
+    }
+
+    /**
      * Lightweight cURL / REST caller to Gemini API
      */
     private function callGeminiApi(string $prompt, string $apiKey): ?array

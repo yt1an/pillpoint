@@ -322,4 +322,27 @@ class InventoryModel extends Model
 
         return array_values(array_unique($emails));
     }
+
+    /**
+     * Get medicines whose total active non-expired stock is at or below their reorder threshold.
+     */
+    public function getLowStockMedicines(int $defaultReorderLevel = 20): array
+    {
+        return $this->fetchAll("
+            SELECT
+                p.id AS product_id,
+                p.sku,
+                p.name AS product_name,
+                p.generic_name,
+                p.category,
+                p.dosage_form,
+                CASE WHEN p.reorder_level > 0 THEN p.reorder_level ELSE :default_level END AS reorder_threshold,
+                COALESCE(SUM(CASE WHEN b.status = 'active' AND b.expiry_date >= CURRENT_DATE THEN b.quantity ELSE 0 END), 0) AS total_stock
+            FROM products p
+            LEFT JOIN batches b ON p.id = b.product_id
+            GROUP BY p.id, p.sku, p.name, p.generic_name, p.category, p.dosage_form, p.reorder_level
+            HAVING total_stock <= reorder_threshold
+            ORDER BY total_stock ASC, p.name ASC
+        ", [':default_level' => $defaultReorderLevel]);
+    }
 }

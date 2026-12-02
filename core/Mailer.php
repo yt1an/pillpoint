@@ -100,6 +100,89 @@ class Mailer
     }
 
     /**
+     * Send a low-stock reorder alert (or All Clear summary) email using Gmail SMTP.
+     */
+    public static function sendLowStockAlert(string $toEmail, array $lowStockItems): array
+    {
+        if (!MAIL_ENABLED) {
+            return ['success' => false, 'message' => 'Email alerts are disabled in configuration.'];
+        }
+
+        $toEmail = trim($toEmail);
+        if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) {
+            return ['success' => false, 'message' => 'Invalid or missing recipient email address (set in Account Settings or .env).'];
+        }
+
+        $smtpHost = trim(SMTP_HOST);
+        $smtpPort = SMTP_PORT > 0 ? SMTP_PORT : 587;
+        $smtpUser = trim(SMTP_USER);
+        $smtpPass = SMTP_PASS;
+
+        if ($smtpHost === '' || $smtpUser === '' || $smtpPass === '') {
+            return ['success' => false, 'message' => 'SMTP credentials (SMTP_USER / SMTP_PASS) are not configured in .env.'];
+        }
+
+        $count = count($lowStockItems);
+        if ($count === 0) {
+            $subject = 'PillPoint Stock Status Summary: Stock Levels Healthy (0 Low-Stock Items)';
+            $body = self::buildLowStockAllClearBody();
+        } else {
+            $subject = "PillPoint Low-Stock Reorder Alert: {$count} Medicine" . ($count === 1 ? '' : 's') . ' Need Restocking';
+            $body = self::buildLowStockBody($lowStockItems);
+        }
+
+        return self::sendSmtp($smtpHost, $smtpPort, $smtpUser, $smtpPass, $smtpUser, $toEmail, $subject, $body);
+    }
+
+    private static function buildLowStockAllClearBody(): string
+    {
+        $lines = [
+            'PillPoint Pharmacy - Stock Levels Healthy',
+            'Date: ' . date('Y-m-d H:i:s'),
+            str_repeat('-', 60),
+            'All Clear: 0 medicines are currently at or below their reorder threshold.',
+            '',
+            'No immediate restocking is required at this time.',
+            str_repeat('-', 60),
+            'This notification was sent by PillPoint Pharmacy Management System.',
+        ];
+
+        return implode("\r\n", $lines);
+    }
+
+    private static function buildLowStockBody(array $items): string
+    {
+        $lines = [
+            'PillPoint Pharmacy - Low-Stock Reorder Alert',
+            'Date: ' . date('Y-m-d H:i:s'),
+            str_repeat('-', 60),
+            'The following medicines are at or below their reorder threshold:',
+            '',
+        ];
+
+        foreach ($items as $index => $item) {
+            $num = $index + 1;
+            $name = $item['product_name'] ?? 'Unknown Medicine';
+            $generic = !empty($item['generic_name']) ? $item['generic_name'] : 'N/A';
+            $stock = (int)($item['total_stock'] ?? 0);
+            $threshold = (int)($item['reorder_threshold'] ?? 20);
+            $status = ($stock <= 0) ? 'Out of Stock' : 'Low Stock';
+            $guidance = $item['expiry_guidance'] ?? 'Reorder normally.';
+
+            $lines[] = "{$num}. Medicine: {$name} [{$status}]";
+            $lines[] = "   Generic Name: {$generic}";
+            $lines[] = "   Current Stock: {$stock} units (Reorder Threshold: {$threshold})";
+            $lines[] = "   Guidance: {$guidance}";
+            $lines[] = '';
+        }
+
+        $lines[] = str_repeat('-', 60);
+        $lines[] = 'This automated alert was sent by PillPoint Pharmacy Management System.';
+
+        return implode("\r\n", $lines);
+    }
+
+    /**
      * Lightweight raw SMTP client supporting STARTTLS (port 587) and SSL (port 465).
      */
     private static function sendSmtp(
