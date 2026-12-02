@@ -15,8 +15,12 @@ class SalesModel extends Model
 
         $search = trim((string)($filters['search'] ?? ''));
         if ($search !== '') {
-            $where[] = "(s.invoice_number LIKE :kw OR s.customer_name LIKE :kw OR u.full_name LIKE :kw OR u.username LIKE :kw OR CAST(s.id AS CHAR) = :exact_id)";
-            $params[':kw'] = "%{$search}%";
+            $likeTerm = "%{$search}%";
+            $where[] = "(s.invoice_number LIKE :search_invoice OR s.customer_name LIKE :search_customer OR u.full_name LIKE :search_cashier_name OR u.username LIKE :search_cashier_user OR CAST(s.id AS CHAR) = :exact_id)";
+            $params[':search_invoice'] = $likeTerm;
+            $params[':search_customer'] = $likeTerm;
+            $params[':search_cashier_name'] = $likeTerm;
+            $params[':search_cashier_user'] = $likeTerm;
             $params[':exact_id'] = $search;
         }
 
