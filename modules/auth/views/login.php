@@ -37,12 +37,6 @@
 
                     <button type="submit" class="btn btn-primary btn-full">Sign In</button>
                 </form>
-
-                <div class="login-help">
-                    <div class="login-help-title">Default Accounts</div>
-                    <div class="login-help-row">Admin: <code>admin</code> / <code>admin123</code></div>
-                    <div class="login-help-row">Cashier: <code>cashier</code> / <code>cash123</code></div>
-                </div>
             </div>
         </div>
     </main>

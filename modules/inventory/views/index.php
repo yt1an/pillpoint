@@ -20,10 +20,24 @@
     </div>
 </div>
 
-<div id="inventory-status-banner" class="alert-box status-banner-hidden" role="status">
+<?php
+    $flashStatus = $mailFlash['status'] ?? '';
+    $flashClass = match ($flashStatus) {
+        'sent'     => 'alert-box-success',
+        'error'    => 'alert-box-danger',
+        'disabled' => 'alert-box-warning',
+        default    => 'status-banner-hidden',
+    };
+    $flashTitle = match ($flashStatus) {
+        'sent'  => 'Email Sent:',
+        'error' => 'Email Error:',
+        default => 'Expiry Check:',
+    };
+?>
+<div id="inventory-status-banner" class="alert-box <?= $flashClass ?>" role="status">
     <div>
-        <span class="alert-title" id="inventory-status-title">Expiry Check:</span>
-        <span class="alert-text" id="inventory-status-text"></span>
+        <span class="alert-title" id="inventory-status-title"><?= $flashTitle ?></span>
+        <span class="alert-text" id="inventory-status-text"><?= htmlspecialchars($mailFlash['message'] ?? '') ?></span>
     </div>
     <a href="<?= BASE_URL ?>/index.php?r=inventory/risk" class="btn btn-secondary btn-sm">View Details</a>
 </div>

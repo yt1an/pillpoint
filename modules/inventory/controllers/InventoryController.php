@@ -26,13 +26,17 @@ class InventoryController extends Controller
         $batches = $this->model->getBatches($filter, $search);
         $products = $this->model->getProducts();
 
+        $mailFlash = $_SESSION['inventory_mail_flash'] ?? null;
+        unset($_SESSION['inventory_mail_flash']);
+
         $this->view('inventory', 'index', [
             'pageTitle' => 'Inventory',
             'activeNav' => 'inventory',
             'batches'   => $batches,
             'products'  => $products,
             'filter'    => $filter,
-            'search'    => $search
+            'search'    => $search,
+            'mailFlash' => $mailFlash
         ]);
     }
 
@@ -280,42 +284,41 @@ class InventoryController extends Controller
             $aiExecutiveSummary = "Expiry check found {$highRiskCount} high-risk batch(es) that may not sell before expiring, worth ₱" . number_format((float)$atRiskVal, 2) . ". Sell earliest expiry stock first or offer a discount.";
         }
 
-        // Identify unnotified High Risk batches for email alerts
-        $unnotifiedHighRisk = array_values(array_filter(
+        // Include all High Risk, Medium Risk, or expiring-within-60-days batches;
+        // bypass last_notified_at cooldown so every manual click sends a fresh email.
+        $flaggedForEmail = array_values(array_filter(
             $riskData,
-            fn($b) => ($b['risk_tier'] ?? '') === 'High' && empty($b['last_notified_at'])
+            fn($b) => in_array($b['risk_tier'] ?? '', ['High', 'Medium'], true)
+                || ((int)($b['days_to_expiry'] ?? 999) <= 60)
         ));
 
         $mailStatus = 'disabled';
-        $mailMessage = 'Expiry check completed (email alerts disabled).';
+        $mailMessage = 'Expiry check complete, but email was not sent: MAIL_ENABLED is false or no recipient email is configured in Account Settings / .env.';
 
         if (MAIL_ENABLED) {
-            if (empty($unnotifiedHighRisk)) {
-                $mailStatus = 'skipped';
-                $mailMessage = 'Expiry check completed (no new high-risk batches to email).';
+            $recipients = $this->model->getExpiryAlertRecipients();
+            if (empty($recipients) && trim(OWNER_EMAIL) !== '' && filter_var(trim(OWNER_EMAIL), FILTER_VALIDATE_EMAIL)) {
+                $recipients = [trim(OWNER_EMAIL)];
+            }
+
+            if (empty($recipients)) {
+                $mailStatus = 'disabled';
+                $mailMessage = 'Expiry check complete, but email was not sent: MAIL_ENABLED is false or no recipient email is configured in Account Settings / .env.';
             } else {
-                $recipients = $this->model->getExpiryAlertRecipients();
-                if (empty($recipients) && trim(OWNER_EMAIL) !== '') {
-                    $recipients = [trim(OWNER_EMAIL)];
+                $sentTo = [];
+                $errors = [];
+                foreach ($recipients as $recipientEmail) {
+                    $mailResult = Mailer::sendHighRiskAlert($recipientEmail, $flaggedForEmail);
+                    if ($mailResult['success']) {
+                        $sentTo[] = $recipientEmail;
+                    } else {
+                        $errors[] = $recipientEmail . ' (' . $mailResult['message'] . ')';
+                    }
                 }
 
-                if (empty($recipients)) {
-                    $mailStatus = 'error';
-                    $mailMessage = 'Expiry check completed, but email alert failed: No recipient email configured in Account Settings or .env.';
-                } else {
-                    $sentTo = [];
-                    $errors = [];
-                    foreach ($recipients as $recipientEmail) {
-                        $mailResult = Mailer::sendHighRiskAlert($recipientEmail, $unnotifiedHighRisk);
-                        if ($mailResult['success']) {
-                            $sentTo[] = $recipientEmail;
-                        } else {
-                            $errors[] = $recipientEmail . ': ' . $mailResult['message'];
-                        }
-                    }
-
-                    if (!empty($sentTo)) {
-                        $notifiedIds = array_column($unnotifiedHighRisk, 'batch_id');
+                if (!empty($sentTo)) {
+                    if (!empty($flaggedForEmail)) {
+                        $notifiedIds = array_column($flaggedForEmail, 'batch_id');
                         $this->model->markBatchesAsNotified($notifiedIds);
                         $nowStamp = date('Y-m-d H:i:s');
                         foreach ($riskData as &$item) {
@@ -324,26 +327,30 @@ class InventoryController extends Controller
                             }
                         }
                         unset($item);
-
-                        $sentCount = count($unnotifiedHighRisk);
-                        $mailStatus = 'sent';
-                        $mailMessage = "Sent expiry alert email for {$sentCount} high-risk batch" . ($sentCount === 1 ? '' : 'es') . ' to ' . implode(', ', $sentTo) . '.';
-                        if (!empty($errors)) {
-                            $mailMessage .= ' Partial failures: ' . implode('; ', $errors);
-                        }
-                    } else {
-                        $mailStatus = 'error';
-                        $mailMessage = 'Expiry check completed, but email alert failed: ' . implode('; ', $errors);
                     }
+
+                    $mailStatus = 'sent';
+                    $mailMessage = 'Expiry check complete. Notification email sent to ' . implode(', ', $sentTo) . '.';
+                    if (!empty($errors)) {
+                        $mailMessage .= ' Failed for: ' . implode('; ', $errors);
+                    }
+                } else {
+                    $mailStatus = 'error';
+                    $mailMessage = 'Expiry check complete, but email delivery failed: ' . implode('; ', $errors);
                 }
             }
         }
+
+        $_SESSION['inventory_mail_flash'] = [
+            'status'  => $mailStatus,
+            'message' => $mailMessage
+        ];
 
         Audit::log(
             'EXPIRY_CHECK_RUN',
             'batches',
             null,
-            "{$mailMessage} Source: {$aiSource} (" . count($riskData) . " batches checked)."
+            "{$mailMessage} Source: {$aiSource} (" . count($riskData) . " batches checked, " . count($flaggedForEmail) . " flagged)."
         );
 
         $this->json([
@@ -352,7 +359,7 @@ class InventoryController extends Controller
             'executive_summary' => $aiExecutiveSummary,
             'mail_status'       => $mailStatus,
             'mail_message'      => $mailMessage,
-            'notified_count'    => $mailStatus === 'sent' ? count($unnotifiedHighRisk) : 0,
+            'notified_count'    => $mailStatus === 'sent' ? count($flaggedForEmail) : 0,
             'data'              => $riskData
         ]);
     }

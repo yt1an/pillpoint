@@ -32,15 +32,35 @@ class Mailer
             return ['success' => false, 'message' => 'SMTP credentials (SMTP_USER / SMTP_PASS) are not configured in .env.'];
         }
 
-        if (empty($batches)) {
-            return ['success' => false, 'message' => 'No high-risk batches to include in alert.'];
+        $count = count($batches);
+        if ($count === 0) {
+            $subject = 'PillPoint Inventory Status Summary: All Clear (0 At-Risk Batches)';
+            $body = self::buildAllClearBody();
+        } else {
+            $subject = "PillPoint Alert: {$count} Expiring / At-Risk Batch" . ($count === 1 ? '' : 'es');
+            $body = self::buildPlainTextBody($batches);
         }
 
-        $count = count($batches);
-        $subject = "PillPoint Alert: {$count} High-Risk Expiring Batch" . ($count === 1 ? '' : 'es');
-        $body = self::buildPlainTextBody($batches);
-
         return self::sendSmtp($smtpHost, $smtpPort, $smtpUser, $smtpPass, $smtpUser, $toEmail, $subject, $body);
+    }
+
+    /**
+     * Build a clean plain-text All-Clear summary email when 0 batches are flagged.
+     */
+    private static function buildAllClearBody(): string
+    {
+        $lines = [
+            'PillPoint Pharmacy - Inventory Status Summary',
+            'Date: ' . date('Y-m-d H:i:s'),
+            str_repeat('-', 60),
+            'All Clear: 0 active batches were flagged as High Risk, Medium Risk, or expiring within 60 days.',
+            '',
+            'No immediate expiry action is required at this time.',
+            str_repeat('-', 60),
+            'This notification was sent by PillPoint Pharmacy Management System.',
+        ];
+
+        return implode("\r\n", $lines);
     }
 
     /**
@@ -49,10 +69,10 @@ class Mailer
     private static function buildPlainTextBody(array $batches): string
     {
         $lines = [
-            'PillPoint Pharmacy - High-Risk Expiry Alert',
+            'PillPoint Pharmacy - Expiry & Risk Alert',
             'Date: ' . date('Y-m-d H:i:s'),
             str_repeat('-', 60),
-            'The following medicine batches were flagged as High Risk and have not been previously reported:',
+            'The following active medicine batches were flagged as High/Medium Risk or expiring within 60 days:',
             '',
         ];
 
@@ -60,11 +80,12 @@ class Mailer
             $num = $index + 1;
             $name = $b['product_name'] ?? 'Unknown Medicine';
             $code = $b['batch_number'] ?? '-';
+            $tier = $b['risk_tier'] ?? 'High';
             $stock = (int)($b['current_stock'] ?? 0);
             $expiry = $b['expiry_date'] ?? '-';
             $action = $b['ai_recommendation'] ?? ($b['recommendation'] ?? 'Prioritize sale or review stock.');
 
-            $lines[] = "{$num}. Medicine: {$name}";
+            $lines[] = "{$num}. Medicine: {$name} [{$tier} Risk]";
             $lines[] = "   Batch Code: {$code}";
             $lines[] = "   Remaining Stock: {$stock} units";
             $lines[] = "   Expiry Date: {$expiry}";

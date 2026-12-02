@@ -732,7 +732,7 @@ async function triggerInventoryExpiryCheck() {
         const res = await response.json();
 
         if (res.success) {
-            const msg = `${res.mail_message || 'Expiry check completed.'} (${res.source || 'Standard Check'})`;
+            const msg = `${res.mail_message || 'Expiry check completed.'}`;
             renderStatusBanner('inventory-status-banner', 'inventory-status-title', 'inventory-status-text', res.mail_status, msg);
         } else {
             renderStatusBanner('inventory-status-banner', 'inventory-status-title', 'inventory-status-text', 'error', res.message || 'Could not run expiry check.');

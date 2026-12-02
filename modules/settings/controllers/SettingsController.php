@@ -35,18 +35,21 @@ class SettingsController extends Controller
         $flash = $_SESSION['settings_flash'] ?? null;
         unset($_SESSION['settings_flash']);
 
+        $isAdmin = (strtolower(Auth::role()) === 'admin');
+        $allUsers = $isAdmin ? $this->model->getAllUsers() : [];
+
         $this->view('settings', 'index', [
-            'pageTitle'    => 'Account Settings',
-            'activeNav'    => 'settings',
-            'user'         => $user,
-            'flash'        => $flash,
-            'canEditRole'  => in_array($user['role'], ['owner', 'admin'], true),
-            'fallbackEmail'=> defined('OWNER_EMAIL') ? OWNER_EMAIL : ''
+            'pageTitle' => 'Account Settings',
+            'activeNav' => 'settings',
+            'user'      => $user,
+            'flash'     => $flash,
+            'isAdmin'   => $isAdmin,
+            'allUsers'  => $allUsers
         ]);
     }
 
     /**
-     * Save profile, alert preference, and optional password change
+     * Save personal profile, username, alert preference, and optional password change
      */
     public function update(): void
     {
@@ -67,20 +70,31 @@ class SettingsController extends Controller
             return;
         }
 
+        $username      = trim((string)($_POST['username'] ?? ''));
         $fullName      = trim((string)($_POST['full_name'] ?? ''));
         $email         = trim((string)($_POST['email'] ?? ''));
         $receiveAlerts = isset($_POST['receive_expiry_alerts']) ? 1 : 0;
 
-        $canEditRole   = in_array($existingUser['role'], ['owner', 'admin'], true);
-        $allowedRoles  = ['owner', 'admin', 'pharmacist', 'cashier'];
+        $isAdmin       = (strtolower(Auth::role()) === 'admin');
+        $allowedRoles  = ['admin', 'pharmacist', 'cashier'];
         $requestedRole = strtolower(trim((string)($_POST['role'] ?? $existingUser['role'])));
-        $role          = ($canEditRole && in_array($requestedRole, $allowedRoles, true))
+        $role          = ($isAdmin && in_array($requestedRole, $allowedRoles, true))
             ? $requestedRole
             : $existingUser['role'];
 
         $currentPassword = (string)($_POST['current_password'] ?? '');
         $newPassword     = (string)($_POST['new_password'] ?? '');
         $confirmPassword = (string)($_POST['confirm_password'] ?? '');
+
+        if ($username === '') {
+            $this->setFlashAndRedirect('danger', 'Username is required.');
+            return;
+        }
+
+        if ($this->model->isUsernameTaken($username, $userId)) {
+            $this->setFlashAndRedirect('danger', 'Username is already taken. Please choose another.');
+            return;
+        }
 
         if ($fullName === '') {
             $this->setFlashAndRedirect('danger', 'Full Name is required.');
@@ -94,6 +108,11 @@ class SettingsController extends Controller
 
         if ($receiveAlerts === 1 && $email === '') {
             $this->setFlashAndRedirect('danger', 'Please provide a valid email address to receive expiration alert emails.');
+            return;
+        }
+
+        if ($existingUser['role'] === 'admin' && $role !== 'admin' && $this->model->countAdmins() <= 1) {
+            $this->setFlashAndRedirect('danger', 'Cannot change role: at least one Admin account is required.');
             return;
         }
 
@@ -113,7 +132,7 @@ class SettingsController extends Controller
             }
         }
 
-        $this->model->updateProfile($userId, $fullName, $email, $role, $receiveAlerts);
+        $this->model->updateProfile($userId, $username, $fullName, $email, $role, $receiveAlerts);
 
         $picturePath = $existingUser['profile_picture'] ?? null;
         $hasUpload = isset($_FILES['profile_picture']) && ($_FILES['profile_picture']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
@@ -140,6 +159,7 @@ class SettingsController extends Controller
 
         // Immediately sync active PHP session
         Auth::updateSessionUser([
+            'username'              => $username,
             'full_name'             => $fullName,
             'email'                 => $email,
             'profile_picture'       => $picturePath ?? '',
@@ -152,10 +172,121 @@ class SettingsController extends Controller
             'ACCOUNT_UPDATED',
             'users',
             $userId,
-            "Updated account settings for {$fullName}{$passwordNote}"
+            "Updated account settings for {$fullName} ({$username}){$passwordNote}"
         );
 
         $this->setFlashAndRedirect('success', 'Account settings saved.');
+    }
+
+    /**
+     * Admin-only: Create a new staff user account
+     */
+    public function createUser(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect(BASE_URL . '/index.php?r=settings');
+            return;
+        }
+
+        if (strtolower(Auth::role()) !== 'admin') {
+            $this->setFlashAndRedirect('danger', 'Only Admin accounts can create users.');
+            return;
+        }
+
+        $fullName = trim((string)($_POST['full_name'] ?? ''));
+        $username = trim((string)($_POST['username'] ?? ''));
+        $email    = trim((string)($_POST['email'] ?? ''));
+        $role     = strtolower(trim((string)($_POST['role'] ?? 'pharmacist')));
+        $password = (string)($_POST['password'] ?? '');
+
+        if ($fullName === '' || $username === '') {
+            $this->setFlashAndRedirect('danger', 'Full Name and Username are required.');
+            return;
+        }
+
+        if ($this->model->isUsernameTaken($username, 0)) {
+            $this->setFlashAndRedirect('danger', "Username '{$username}' is already taken.");
+            return;
+        }
+
+        if ($email !== '' && !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+            $this->setFlashAndRedirect('danger', 'Please enter a valid email address for the new user.');
+            return;
+        }
+
+        $allowedRoles = ['admin', 'pharmacist', 'cashier'];
+        if (!in_array($role, $allowedRoles, true)) {
+            $this->setFlashAndRedirect('danger', 'Invalid role selected.');
+            return;
+        }
+
+        if (strlen($password) < 6) {
+            $this->setFlashAndRedirect('danger', 'Password for the new user must be at least 6 characters.');
+            return;
+        }
+
+        $hash = password_hash($password, PASSWORD_DEFAULT);
+        $newUserId = $this->model->createUser($fullName, $username, $email, $role, $hash);
+
+        Audit::log(
+            'ACCOUNT_CREATED',
+            'users',
+            $newUserId,
+            "Created user account for {$fullName} ({$username}) with role {$role}"
+        );
+
+        $this->setFlashAndRedirect('success', "Created account for {$fullName} ({$username}).");
+    }
+
+    /**
+     * Admin-only: Update an existing user's role
+     */
+    public function updateRole(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            $this->redirect(BASE_URL . '/index.php?r=settings');
+            return;
+        }
+
+        if (strtolower(Auth::role()) !== 'admin') {
+            $this->setFlashAndRedirect('danger', 'Only Admin accounts can change user roles.');
+            return;
+        }
+
+        $targetUserId = (int)($_POST['target_user_id'] ?? 0);
+        $newRole = strtolower(trim((string)($_POST['role'] ?? '')));
+        $allowedRoles = ['admin', 'pharmacist', 'cashier'];
+
+        if ($targetUserId <= 0 || !in_array($newRole, $allowedRoles, true)) {
+            $this->setFlashAndRedirect('danger', 'Invalid user or role selected.');
+            return;
+        }
+
+        $targetUser = $this->model->getUserById($targetUserId);
+        if (!$targetUser) {
+            $this->setFlashAndRedirect('danger', 'Target user account not found.');
+            return;
+        }
+
+        if ($targetUser['role'] === 'admin' && $newRole !== 'admin' && $this->model->countAdmins() <= 1) {
+            $this->setFlashAndRedirect('danger', 'Cannot demote the only Admin account.');
+            return;
+        }
+
+        $this->model->updateUserRole($targetUserId, $newRole);
+
+        if ($targetUserId === Auth::id()) {
+            Auth::updateSessionUser(['role' => $newRole]);
+        }
+
+        Audit::log(
+            'ROLE_UPDATED',
+            'users',
+            $targetUserId,
+            "Updated role for {$targetUser['full_name']} ({$targetUser['username']}) to {$newRole}"
+        );
+
+        $this->setFlashAndRedirect('success', "Updated role for {$targetUser['full_name']} to " . ucfirst($newRole) . '.');
     }
 
     /**

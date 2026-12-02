@@ -1450,6 +1450,32 @@ body {
     margin-bottom: 0.25rem;
 }
 
+.ai-attribution {
+    margin-top: 0.75rem;
+    font-size: 0.75rem;
+    font-style: italic;
+    color: var(--text-muted);
+}
+
+.settings-admin-section {
+    margin-top: 2rem;
+    padding-top: 1.5rem;
+    border-top: 1px solid var(--border-color);
+}
+
+.role-update-form {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.select-compact {
+    width: auto;
+    min-width: 115px;
+    padding: 0.3rem 0.5rem;
+    font-size: 0.8rem;
+}
+
 .insights-list {
     padding-left: 1.25rem;
     display: flex;

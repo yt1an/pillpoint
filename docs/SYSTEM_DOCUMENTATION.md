@@ -73,21 +73,20 @@ pillpointmanagementsystem/
 ## 2. User Roles & Access Control
 
 ### 2.1 Authentication Flow (`core/Auth.php`, `modules/auth/`)
-- **Login (`?r=auth/authenticate`):** Verifies `username` against `users` and checks `password` with `password_verify()` against `password_hash` (bcrypt). On success, calls `session_regenerate_id(true)`, populates `$_SESSION['user']` (`id`, `username`, `full_name`, `email`, `profile_picture`, `role`, `receive_expiry_alerts`), logs `USER_LOGIN` to `audit_logs`, and redirects to `?r=dashboard`.
+- **Login (`?r=auth/authenticate`):** Verifies `username` against `users` and checks `password` with `password_verify()` against `password_hash` (bcrypt). The login panel presents a clean sign-in form without exposing default account credentials in the UI. On success, calls `session_regenerate_id(true)`, populates `$_SESSION['user']` (`id`, `username`, `full_name`, `email`, `profile_picture`, `role`, `receive_expiry_alerts`), logs `USER_LOGIN` to `audit_logs`, and redirects to `?r=dashboard`.
 - **Logout (`?r=auth/logout`):** Logs `USER_LOGOUT` to `audit_logs`, clears `$_SESSION`, destroys the session, and redirects to `?r=auth/login`.
 
 ### 2.2 User Roles
-The `users.role` column supports four roles:
-- `owner` (`Owner`)
-- `admin` (`Admin`)
-- `pharmacist` (`Pharmacist`)
-- `cashier` (`Cashier`)
+The `users.role` column supports `admin` (`Admin`), `pharmacist` (`Pharmacist`), `cashier` (`Cashier`), and legacy `owner` (`Owner`). Staff account creation and role management are restricted strictly to `Admin` (`role === 'admin'`).
 
 ### 2.3 Account Settings (`?r=settings`, `modules/settings/`)
-- **Profile Management:** Logged-in users can update `full_name`, `email`, `receive_expiry_alerts`, and upload/remove a `profile_picture` (validated server-side via `finfo_file()` for `image/jpeg`, `image/png`, `image/webp`, `image/gif` up to 2 MB, stored in `public/uploads/avatars/`).
-- **Role Editing:** Users with `owner` or `admin` role can update their role selector; `pharmacist` and `cashier` accounts see their role as read-only, enforced on both UI and server (`SettingsController::update()`).
+- **Profile Management:** Logged-in users can update their `username` (validated for uniqueness via `SettingsModel::isUsernameTaken()`), `full_name`, `email`, `receive_expiry_alerts` toggle, and upload/remove a `profile_picture` (validated server-side via `finfo_file()` for `image/jpeg`, `image/png`, `image/webp`, `image/gif` up to 2 MB, stored in `public/uploads/avatars/`).
+- **Admin-Only Role & User Management:**
+  - Non-Admin users (`Pharmacist`, `Cashier`) see their role as read-only and cannot access user management controls (enforced in both UI and controller POST handlers).
+  - When logged in as `Admin`, a **User Management** section appears below the profile form allowing the Admin to **Create New Account** (`?r=settings/create_user`, hashing passwords with `password_hash()`, logging `ACCOUNT_CREATED`) and **Manage Existing Accounts** (`?r=settings/update_role`, changing roles across `Admin`, `Pharmacist`, and `Cashier`, logging `ROLE_UPDATED`).
+  - Sole-Admin protection (`SettingsModel::countAdmins()`) prevents an Admin from demoting the only remaining Admin account.
 - **Password Change:** Optional; requires verifying the current password (`password_verify()`), a minimum 6-character new password, and confirmation match before hashing with `password_hash(..., PASSWORD_DEFAULT)`.
-- **Immediate Session Sync & Audit:** Calls `Auth::updateSessionUser()` so the sidebar name, role, and avatar update immediately, and logs `ACCOUNT_UPDATED` to `audit_logs`.
+- **Immediate Session Sync & Audit:** Calls `Auth::updateSessionUser()` so the sidebar username, name, role, and avatar update immediately, and logs `ACCOUNT_UPDATED` to `audit_logs`.
 - **Dynamic Alert Recipients:** Enabling `receive_expiry_alerts` requires a valid email address. High-risk expiration alerts query `users` where `receive_expiry_alerts = 1` and `email` is valid, falling back to `OWNER_EMAIL` in `.env` if no database user has opted in.
 
 ---
@@ -108,8 +107,9 @@ The `users.role` column supports four roles:
 - **Stock Adjustments (`adjustStock`):** Updates batch quantity and sets `status` to `depleted` when `<= 0` or `active` when `> 0`, logging `STOCK_ADJUSTED` with reason.
 - **High-Risk Email Alert Workflow (`?r=inventory/risk` & `analyzeRiskWithAi`):**
   - Evaluates batches for expiration risk (see Section 4.1).
-  - Filters batches where `risk_tier === 'High'` and `last_notified_at IS NULL` to prevent duplicate alerts.
-  - When `MAIL_ENABLED` is `true`, sends a plain-text summary email via `Mailer::sendHighRiskAlert()` to all opted-in database user emails (or `OWNER_EMAIL` fallback), then calls `markBatchesAsNotified()` to stamp `last_notified_at = NOW()`. Logs `EXPIRY_CHECK_RUN` to `audit_logs`.
+  - Manual clicks on **Check Expiry & Notify Owner** bypass `last_notified_at` cooldowns and include all active batches classified as **High Risk**, **Medium Risk**, or expiring within **60 days** so every manual trigger sends a fresh notification immediately.
+  - When `MAIL_ENABLED` is `true`, sends a plain-text summary email via `Mailer::sendHighRiskAlert()` to all opted-in database user emails (or `OWNER_EMAIL` fallback). If `0` batches are flagged, it sends an **All Clear (0 At-Risk Batches)** inventory status summary email. Updates `last_notified_at = NOW()` for flagged batches.
+  - Stores the mailer outcome in `$_SESSION['inventory_mail_flash']` and renders a top visual status banner (`alert-box-success`, `alert-box-warning`, or `alert-box-danger`) on `/inventory` (as well as updating the banner live on AJAX completion), and logs `EXPIRY_CHECK_RUN` to `audit_logs`.
 
 ### 3.3 Point of Sale (`?r=pos`, `modules/pos/`)
 - **FEFO Catalog & Out-of-Stock Visibility (`PosModel::getPosCatalog()`):** Displays all active, non-expired batches ordered by `expiry_date ASC, name ASC`, plus out-of-stock products (`available_qty = 0`) marked with `Out of Stock` and a **Find Alternative** button.
@@ -164,6 +164,7 @@ PillPoint uses a hybrid architecture where deterministic PHP calculations run fi
   - Aggregates the past 30 days of daily revenue totals, Senior/PWD discount share, transaction counts, and top-5 selling medicines.
   - Checks `ai_report_cache` for `report_date = CURRENT_DATE`; if absent (or if **Refresh Summary** is clicked via `?r=reports/refresh_insights`), calls `gemini-3.5-flash-lite` (`GeminiClient::generateJson()`) to generate 3 plain-English operational bullet points, or falls back to `ReportsModel::buildDeterministicInsights()` when offline.
   - Stores the result in `ai_report_cache` so page reloads do not consume API quota.
+  - Displays an italic attribution caption (`.ai-attribution`) below the bullets: `Summary Generated by Gemini AI` when generated by Gemini, or `Summary Generated by Local Analytics` when using the offline fallback.
 
 ---
 
